@@ -1,0 +1,40 @@
+.program lcd_tx
+.side_set 1
+.wrap_target
+    out pins, 1         side 0
+    nop                 side 1
+.wrap
+
+.program lcd_scan
+.side_set 1 opt
+public start:
+    pull block
+    mov y, osr
+loop:
+    set pins, 0b0000
+    set pindirs, 0b1111
+    mov isr, null
+    set x, 8
+    in x, 5
+    set x, 5
+    in x, 3
+    in null, 24
+    mov osr, isr
+    set x, 7
+cmd:
+    out pins, 1         side 0
+    jmp x-- cmd         side 1
+    set pindirs, 0b0111 side 0
+    set pins, 0b0001
+    nop                 side 1
+    mov isr, null       side 0
+    set x, 15
+bit:
+    in pins, 1          side 1
+    jmp x-- bit         side 0
+    set pins, 0b0010
+    set pindirs, 0b1111
+    mov x, isr
+    jmp x!=y loop
+    irq set 0
+    jmp start

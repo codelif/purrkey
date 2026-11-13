@@ -1,12 +1,11 @@
 #include "lcd.h"
 
 #include "hardware/dma.h"
+#include "hardware/pio.h"
 #include "hardware/pwm.h"
-#include "hardware/spi.h"
+#include "hardware/sync.h"
+#include "lcd.pio.h"
 #include "pico/stdlib.h"
-
-#define LCD_SPI spi1
-#define LCD_BAUD (75 * 1000 * 1000)
 
 #define PIN_DC 8
 #define PIN_CS 9
@@ -17,6 +16,14 @@
 
 #define X_OFF 52
 #define Y_OFF 40
+
+#define SM_TX8 0
+#define SM_TX16 1
+#define SM_SCAN 2
+#define SM_CTL 3
+#define SCAN_CLKDIV 12
+
+static const PIO pio = pio0;
 
 static const uint8_t init_seq[] = {
     0x36, 1, 0x00,
@@ -37,16 +44,92 @@ static const uint8_t init_seq[] = {
 
 static int dma_ch;
 static bool dma_busy;
+static uint scan_off;
+static volatile bool scan_hit;
+static volatile uint64_t scan_hit_us;
+
+static void ctl(bool cs, bool dc) {
+    pio_sm_set_pins_with_mask(pio, SM_CTL, (cs << PIN_CS) | (dc << PIN_DC), (1u << PIN_CS) | (1u << PIN_DC));
+}
+
+static void bus_idle(void) {
+    pio_sm_set_pins_with_mask(pio, SM_CTL, (1u << PIN_CS) | (1u << PIN_DC),
+                              (1u << PIN_CS) | (1u << PIN_DC) | (1u << PIN_SCK) | (1u << PIN_MOSI));
+    pio_sm_set_consecutive_pindirs(pio, SM_CTL, PIN_DC, 4, true);
+}
+
+static void tx_idle(uint sm) {
+    uint32_t m = 1u << (sm + PIO_FDEBUG_TXSTALL_LSB);
+    pio->fdebug = m;
+    while (!(pio->fdebug & m))
+        tight_loop_contents();
+}
+
+static void send8(const uint8_t *b, size_t n) {
+    pio_sm_set_enabled(pio, SM_TX8, true);
+    for (size_t i = 0; i < n; i++)
+        pio_sm_put_blocking(pio, SM_TX8, (uint32_t)b[i] << 24);
+    tx_idle(SM_TX8);
+    pio_sm_set_enabled(pio, SM_TX8, false);
+}
 
 static void cmd(uint8_t c, const uint8_t *data, size_t len) {
-    gpio_put(PIN_CS, 0);
-    gpio_put(PIN_DC, 0);
-    spi_write_blocking(LCD_SPI, &c, 1);
+    ctl(0, 0);
+    send8(&c, 1);
     if (len) {
-        gpio_put(PIN_DC, 1);
-        spi_write_blocking(LCD_SPI, data, len);
+        ctl(0, 1);
+        send8(data, len);
     }
-    gpio_put(PIN_CS, 1);
+    ctl(1, 1);
+}
+
+static void tx_sm_init(uint sm, uint off, uint bits) {
+    pio_sm_config c = lcd_tx_program_get_default_config(off);
+    sm_config_set_out_pins(&c, PIN_MOSI, 1);
+    sm_config_set_sideset_pins(&c, PIN_SCK);
+    sm_config_set_out_shift(&c, false, true, bits);
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
+    sm_config_set_clkdiv_int_frac(&c, 1, 0);
+    pio_sm_init(pio, sm, off, &c);
+}
+
+static void scan_irq(void) {
+    pio_interrupt_clear(pio, 0);
+    scan_hit_us = time_us_64();
+    scan_hit = true;
+    __sev();
+}
+
+static void scan_sm_init(void) {
+    scan_off = pio_add_program(pio, &lcd_scan_program);
+    pio_sm_config c = lcd_scan_program_get_default_config(scan_off);
+    sm_config_set_set_pins(&c, PIN_DC, 4);
+    sm_config_set_out_pins(&c, PIN_MOSI, 1);
+    sm_config_set_in_pins(&c, PIN_MOSI);
+    sm_config_set_sideset_pins(&c, PIN_SCK);
+    sm_config_set_out_shift(&c, false, false, 32);
+    sm_config_set_in_shift(&c, false, false, 32);
+    sm_config_set_clkdiv_int_frac(&c, SCAN_CLKDIV, 0);
+    pio_sm_init(pio, SM_SCAN, scan_off, &c);
+
+    pio_set_irq0_source_enabled(pio, pis_interrupt0, true);
+    irq_set_exclusive_handler(PIO0_IRQ_0, scan_irq);
+    irq_set_enabled(PIO0_IRQ_0, true);
+}
+
+static void scan_start(int line) {
+    scan_hit = false;
+    pio_sm_restart(pio, SM_SCAN);
+    pio_sm_clear_fifos(pio, SM_SCAN);
+    pio_sm_exec(pio, SM_SCAN, pio_encode_jmp(scan_off + lcd_scan_offset_start));
+    pio_sm_put(pio, SM_SCAN, line);
+    pio_sm_set_enabled(pio, SM_SCAN, true);
+}
+
+static void scan_stop(void) {
+    pio_sm_set_enabled(pio, SM_SCAN, false);
+    pio_interrupt_clear(pio, 0);
+    bus_idle();
 }
 
 static void out_pin(uint pin, bool level) {
@@ -55,17 +138,26 @@ static void out_pin(uint pin, bool level) {
     gpio_put(pin, level);
 }
 
+static void pins_to_pio(void) {
+    for (uint p = PIN_DC; p <= PIN_MOSI; p++)
+        pio_gpio_init(pio, p);
+}
+
 void lcd_backlight(uint8_t percent) {
     pwm_set_gpio_level(PIN_BL, percent > 100 ? 100 : percent);
 }
 
 void lcd_init(void) {
-    spi_init(LCD_SPI, LCD_BAUD);
-    gpio_set_function(PIN_SCK, GPIO_FUNC_SPI);
-    gpio_set_function(PIN_MOSI, GPIO_FUNC_SPI);
+    for (uint sm = 0; sm < 4; sm++)
+        pio_sm_claim(pio, sm);
 
-    out_pin(PIN_CS, 1);
-    out_pin(PIN_DC, 1);
+    uint tx_off = pio_add_program(pio, &lcd_tx_program);
+    tx_sm_init(SM_TX8, tx_off, 8);
+    tx_sm_init(SM_TX16, tx_off, 16);
+    scan_sm_init();
+    bus_idle();
+    pins_to_pio();
+
     out_pin(PIN_RST, 1);
 
     gpio_set_function(PIN_BL, GPIO_FUNC_PWM);
@@ -93,18 +185,17 @@ void lcd_init(void) {
     dma_ch = dma_claim_unused_channel(true);
     dma_channel_config cfg = dma_channel_get_default_config(dma_ch);
     channel_config_set_transfer_data_size(&cfg, DMA_SIZE_16);
-    channel_config_set_dreq(&cfg, spi_get_dreq(LCD_SPI, true));
-    dma_channel_configure(dma_ch, &cfg, &spi_get_hw(LCD_SPI)->dr, NULL, 0, false);
+    channel_config_set_dreq(&cfg, pio_get_dreq(pio, SM_TX16, true));
+    dma_channel_configure(dma_ch, &cfg, &pio->txf[SM_TX16], NULL, 0, false);
 }
 
 void lcd_wait(void) {
     if (!dma_busy)
         return;
     dma_channel_wait_for_finish_blocking(dma_ch);
-    while (spi_is_busy(LCD_SPI))
-        tight_loop_contents();
-    gpio_put(PIN_CS, 1);
-    spi_set_format(LCD_SPI, 8, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
+    tx_idle(SM_TX16);
+    pio_sm_set_enabled(pio, SM_TX16, false);
+    ctl(1, 1);
     dma_busy = false;
 }
 
@@ -115,11 +206,10 @@ static inline void bb_half(void) {
 uint64_t lcd_read_raw(uint8_t c, int nbits) {
     lcd_wait();
 
-    gpio_init(PIN_SCK);
-    gpio_set_dir(PIN_SCK, GPIO_OUT);
-    gpio_put(PIN_SCK, 0);
-    gpio_init(PIN_MOSI);
-    gpio_set_dir(PIN_MOSI, GPIO_OUT);
+    out_pin(PIN_CS, 1);
+    out_pin(PIN_DC, 1);
+    out_pin(PIN_SCK, 0);
+    out_pin(PIN_MOSI, 0);
     gpio_disable_pulls(PIN_MOSI);
 
     gpio_put(PIN_CS, 0);
@@ -145,8 +235,8 @@ uint64_t lcd_read_raw(uint8_t c, int nbits) {
 
     gpio_put(PIN_CS, 1);
     gpio_set_dir(PIN_MOSI, GPIO_OUT);
-    gpio_set_function(PIN_SCK, GPIO_FUNC_SPI);
-    gpio_set_function(PIN_MOSI, GPIO_FUNC_SPI);
+    bus_idle();
+    pins_to_pio();
     return v;
 }
 
@@ -172,17 +262,11 @@ bool lcd_wait_line(int line, uint32_t timeout_us) {
 
 static uint64_t last_hit;
 static uint32_t period_us;
-
-static bool poll_until(int line, uint64_t deadline) {
-    while (time_us_64() < deadline) {
-        int v = lcd_scanline();
-        if (v >= line && v < line + 10)
-            return true;
-    }
-    return false;
-}
+static uint32_t gap_cand;
 
 bool lcd_sync(int line) {
+    lcd_wait();
+
     uint64_t now = time_us_64();
     uint64_t deadline;
     if (last_hit && period_us) {
@@ -196,12 +280,24 @@ bool lcd_sync(int line) {
         deadline = now + SYNC_FULL_US;
     }
 
-    if (!poll_until(line, deadline)) {
+    scan_start(0xFFFF);
+    busy_wait_us_32(7);
+    scan_stop();
+
+    scan_start(line);
+    while (!scan_hit)
+        if (best_effort_wfe_or_timeout(from_us_since_boot(deadline)))
+            break;
+    scan_stop();
+
+    if (!scan_hit) {
         last_hit = 0;
+        period_us = 0;
+        gap_cand = 0;
         return false;
     }
 
-    uint64_t hit = time_us_64();
+    uint64_t hit = scan_hit_us;
     if (last_hit) {
         uint32_t d = hit - last_hit;
         if (period_us) {
@@ -210,7 +306,10 @@ bool lcd_sync(int line) {
             if (s > period_us - period_us / 20 && s < period_us + period_us / 20)
                 period_us = (7 * period_us + s) / 8;
         } else if (d > 10000 && d < 25000) {
-            period_us = d;
+            if (gap_cand && d > gap_cand - gap_cand / 20 && d < gap_cand + gap_cand / 20)
+                period_us = (d + gap_cand) / 2;
+            else
+                gap_cand = d;
         }
     }
     last_hit = hit;
@@ -228,12 +327,11 @@ void lcd_push(const uint16_t *fb) {
     cmd(0x2B, ra, sizeof ra);
 
     uint8_t ramwr = 0x2C;
-    gpio_put(PIN_CS, 0);
-    gpio_put(PIN_DC, 0);
-    spi_write_blocking(LCD_SPI, &ramwr, 1);
-    gpio_put(PIN_DC, 1);
+    ctl(0, 0);
+    send8(&ramwr, 1);
+    ctl(0, 1);
 
-    spi_set_format(LCD_SPI, 16, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
+    pio_sm_set_enabled(pio, SM_TX16, true);
     dma_channel_transfer_from_buffer_now(dma_ch, fb, NAT_W * NAT_H);
     dma_busy = true;
 }
