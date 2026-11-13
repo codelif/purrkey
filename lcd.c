@@ -1,0 +1,130 @@
+#include "lcd.h"
+
+#include "hardware/dma.h"
+#include "hardware/pwm.h"
+#include "hardware/spi.h"
+#include "pico/stdlib.h"
+
+#define LCD_SPI spi1
+#define LCD_BAUD (75 * 1000 * 1000)
+
+#define PIN_DC 8
+#define PIN_CS 9
+#define PIN_SCK 10
+#define PIN_MOSI 11
+#define PIN_RST 12
+#define PIN_BL 25
+
+#define X_OFF 40
+#define Y_OFF 53
+
+static const uint8_t init_seq[] = {
+    0x36, 1, 0x70,
+    0x3A, 1, 0x05,
+    0xB2, 5, 0x0C, 0x0C, 0x00, 0x33, 0x33,
+    0xB7, 1, 0x35,
+    0xBB, 1, 0x19,
+    0xC0, 1, 0x2C,
+    0xC2, 1, 0x01,
+    0xC3, 1, 0x12,
+    0xC4, 1, 0x20,
+    0xC6, 1, 0x0F,
+    0xD0, 2, 0xA4, 0xA1,
+    0xE0, 14, 0xD0, 0x04, 0x0D, 0x11, 0x13, 0x2B, 0x3F, 0x54, 0x4C, 0x18, 0x0D, 0x0B, 0x1F, 0x23,
+    0xE1, 14, 0xD0, 0x04, 0x0C, 0x11, 0x13, 0x2C, 0x3F, 0x44, 0x51, 0x2F, 0x1F, 0x1F, 0x20, 0x23,
+    0x21, 0,
+};
+
+static int dma_ch;
+static bool dma_busy;
+
+static void cmd(uint8_t c, const uint8_t *data, size_t len) {
+    gpio_put(PIN_CS, 0);
+    gpio_put(PIN_DC, 0);
+    spi_write_blocking(LCD_SPI, &c, 1);
+    if (len) {
+        gpio_put(PIN_DC, 1);
+        spi_write_blocking(LCD_SPI, data, len);
+    }
+    gpio_put(PIN_CS, 1);
+}
+
+static void out_pin(uint pin, bool level) {
+    gpio_init(pin);
+    gpio_set_dir(pin, GPIO_OUT);
+    gpio_put(pin, level);
+}
+
+void lcd_backlight(uint8_t percent) {
+    pwm_set_gpio_level(PIN_BL, percent > 100 ? 100 : percent);
+}
+
+void lcd_init(void) {
+    spi_init(LCD_SPI, LCD_BAUD);
+    gpio_set_function(PIN_SCK, GPIO_FUNC_SPI);
+    gpio_set_function(PIN_MOSI, GPIO_FUNC_SPI);
+
+    out_pin(PIN_CS, 1);
+    out_pin(PIN_DC, 1);
+    out_pin(PIN_RST, 1);
+
+    gpio_set_function(PIN_BL, GPIO_FUNC_PWM);
+    uint slice = pwm_gpio_to_slice_num(PIN_BL);
+    pwm_set_wrap(slice, 99);
+    pwm_set_clkdiv(slice, 50.f);
+    pwm_set_gpio_level(PIN_BL, 0);
+    pwm_set_enabled(slice, true);
+
+    sleep_ms(10);
+    gpio_put(PIN_RST, 0);
+    sleep_ms(10);
+    gpio_put(PIN_RST, 1);
+    sleep_ms(120);
+
+    for (size_t i = 0; i < sizeof init_seq;) {
+        uint8_t c = init_seq[i], n = init_seq[i + 1];
+        cmd(c, &init_seq[i + 2], n);
+        i += 2 + n;
+    }
+    cmd(0x11, NULL, 0);
+    sleep_ms(120);
+    cmd(0x29, NULL, 0);
+
+    dma_ch = dma_claim_unused_channel(true);
+    dma_channel_config cfg = dma_channel_get_default_config(dma_ch);
+    channel_config_set_transfer_data_size(&cfg, DMA_SIZE_16);
+    channel_config_set_dreq(&cfg, spi_get_dreq(LCD_SPI, true));
+    dma_channel_configure(dma_ch, &cfg, &spi_get_hw(LCD_SPI)->dr, NULL, 0, false);
+}
+
+void lcd_wait(void) {
+    if (!dma_busy)
+        return;
+    dma_channel_wait_for_finish_blocking(dma_ch);
+    while (spi_is_busy(LCD_SPI))
+        tight_loop_contents();
+    gpio_put(PIN_CS, 1);
+    spi_set_format(LCD_SPI, 8, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
+    dma_busy = false;
+}
+
+void lcd_push(const uint16_t *fb) {
+    lcd_wait();
+
+    uint16_t x0 = X_OFF, x1 = X_OFF + LCD_W - 1;
+    uint16_t y0 = Y_OFF, y1 = Y_OFF + LCD_H - 1;
+    uint8_t ca[] = {x0 >> 8, x0 & 0xFF, x1 >> 8, x1 & 0xFF};
+    uint8_t ra[] = {y0 >> 8, y0 & 0xFF, y1 >> 8, y1 & 0xFF};
+    cmd(0x2A, ca, sizeof ca);
+    cmd(0x2B, ra, sizeof ra);
+
+    uint8_t ramwr = 0x2C;
+    gpio_put(PIN_CS, 0);
+    gpio_put(PIN_DC, 0);
+    spi_write_blocking(LCD_SPI, &ramwr, 1);
+    gpio_put(PIN_DC, 1);
+
+    spi_set_format(LCD_SPI, 16, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
+    dma_channel_transfer_from_buffer_now(dma_ch, fb, LCD_W * LCD_H);
+    dma_busy = true;
+}
