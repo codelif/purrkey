@@ -166,6 +166,57 @@ bool lcd_wait_line(int line, uint32_t timeout_us) {
     return false;
 }
 
+#define SYNC_MARGIN_US 500
+#define SYNC_SLACK_US 1000
+#define SYNC_FULL_US 20000
+
+static uint64_t last_hit;
+static uint32_t period_us;
+
+static bool poll_until(int line, uint64_t deadline) {
+    while (time_us_64() < deadline) {
+        int v = lcd_scanline();
+        if (v >= line && v < line + 10)
+            return true;
+    }
+    return false;
+}
+
+bool lcd_sync(int line) {
+    uint64_t now = time_us_64();
+    uint64_t deadline;
+    if (last_hit && period_us) {
+        uint64_t pred = last_hit + period_us;
+        while (pred + SYNC_SLACK_US < now)
+            pred += period_us;
+        if (pred - SYNC_MARGIN_US > now)
+            sleep_until(from_us_since_boot(pred - SYNC_MARGIN_US));
+        deadline = pred + SYNC_SLACK_US;
+    } else {
+        deadline = now + SYNC_FULL_US;
+    }
+
+    if (!poll_until(line, deadline)) {
+        last_hit = 0;
+        return false;
+    }
+
+    uint64_t hit = time_us_64();
+    if (last_hit) {
+        uint32_t d = hit - last_hit;
+        if (period_us) {
+            uint32_t n = (d + period_us / 2) / period_us;
+            uint32_t s = n ? d / n : 0;
+            if (s > period_us - period_us / 20 && s < period_us + period_us / 20)
+                period_us = (7 * period_us + s) / 8;
+        } else if (d > 10000 && d < 25000) {
+            period_us = d;
+        }
+    }
+    last_hit = hit;
+    return true;
+}
+
 void lcd_push(const uint16_t *fb) {
     lcd_wait();
 

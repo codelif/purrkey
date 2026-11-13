@@ -38,7 +38,7 @@ int main(void) {
 
     while (true) {
         draw(fb[back], cx, cy);
-        lcd_wait_line(SYNC_LINE, 20000);
+        lcd_sync(SYNC_LINE);
         lcd_push(fb[back]);
         back ^= 1;
 

@@ -15,3 +15,4 @@ void lcd_wait(void);
 uint64_t lcd_read_raw(uint8_t c, int nbits);
 int lcd_scanline(void);
 bool lcd_wait_line(int line, uint32_t timeout_us);
+bool lcd_sync(int line);
