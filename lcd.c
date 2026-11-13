@@ -15,11 +15,11 @@
 #define PIN_RST 12
 #define PIN_BL 25
 
-#define X_OFF 40
-#define Y_OFF 53
+#define X_OFF 52
+#define Y_OFF 40
 
 static const uint8_t init_seq[] = {
-    0x36, 1, 0x70,
+    0x36, 1, 0x00,
     0x3A, 1, 0x05,
     0xB2, 5, 0x0C, 0x0C, 0x00, 0x33, 0x33,
     0xB7, 1, 0x35,
@@ -108,11 +108,69 @@ void lcd_wait(void) {
     dma_busy = false;
 }
 
+static inline void bb_half(void) {
+    busy_wait_us_32(1);
+}
+
+uint64_t lcd_read_raw(uint8_t c, int nbits) {
+    lcd_wait();
+
+    gpio_init(PIN_SCK);
+    gpio_set_dir(PIN_SCK, GPIO_OUT);
+    gpio_put(PIN_SCK, 0);
+    gpio_init(PIN_MOSI);
+    gpio_set_dir(PIN_MOSI, GPIO_OUT);
+    gpio_disable_pulls(PIN_MOSI);
+
+    gpio_put(PIN_CS, 0);
+    gpio_put(PIN_DC, 0);
+    for (int i = 7; i >= 0; i--) {
+        gpio_put(PIN_MOSI, (c >> i) & 1);
+        bb_half();
+        gpio_put(PIN_SCK, 1);
+        bb_half();
+        gpio_put(PIN_SCK, 0);
+    }
+    gpio_put(PIN_DC, 1);
+    gpio_set_dir(PIN_MOSI, GPIO_IN);
+
+    uint64_t v = 0;
+    for (int i = 0; i < nbits; i++) {
+        bb_half();
+        gpio_put(PIN_SCK, 1);
+        v = (v << 1) | gpio_get(PIN_MOSI);
+        bb_half();
+        gpio_put(PIN_SCK, 0);
+    }
+
+    gpio_put(PIN_CS, 1);
+    gpio_set_dir(PIN_MOSI, GPIO_OUT);
+    gpio_set_function(PIN_SCK, GPIO_FUNC_SPI);
+    gpio_set_function(PIN_MOSI, GPIO_FUNC_SPI);
+    return v;
+}
+
+int lcd_scanline(void) {
+    int a = (lcd_read_raw(0x45, 24) >> 7) & 0x3FF;
+    int b = (lcd_read_raw(0x45, 24) >> 7) & 0x3FF;
+    return (b >= a && b - a <= 4) ? b : -1;
+}
+
+bool lcd_wait_line(int line, uint32_t timeout_us) {
+    uint64_t t0 = time_us_64();
+    while (time_us_64() - t0 < timeout_us) {
+        int v = lcd_scanline();
+        if (v >= line && v < line + 10)
+            return true;
+    }
+    return false;
+}
+
 void lcd_push(const uint16_t *fb) {
     lcd_wait();
 
-    uint16_t x0 = X_OFF, x1 = X_OFF + LCD_W - 1;
-    uint16_t y0 = Y_OFF, y1 = Y_OFF + LCD_H - 1;
+    uint16_t x0 = X_OFF, x1 = X_OFF + NAT_W - 1;
+    uint16_t y0 = Y_OFF, y1 = Y_OFF + NAT_H - 1;
     uint8_t ca[] = {x0 >> 8, x0 & 0xFF, x1 >> 8, x1 & 0xFF};
     uint8_t ra[] = {y0 >> 8, y0 & 0xFF, y1 >> 8, y1 & 0xFF};
     cmd(0x2A, ca, sizeof ca);
@@ -125,6 +183,6 @@ void lcd_push(const uint16_t *fb) {
     gpio_put(PIN_DC, 1);
 
     spi_set_format(LCD_SPI, 16, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
-    dma_channel_transfer_from_buffer_now(dma_ch, fb, LCD_W * LCD_H);
+    dma_channel_transfer_from_buffer_now(dma_ch, fb, NAT_W * NAT_H);
     dma_busy = true;
 }
