@@ -13,7 +13,7 @@ set(CMAKE_C_STANDARD 11)
 pico_sdk_init()
 
 add_executable(circle main.c lcd.c)
-target_link_libraries(circle pico_stdlib hardware_pio hardware_dma hardware_pwm)
+target_link_libraries(circle pico_stdlib pico_rand hardware_pio hardware_dma hardware_pwm)
 pico_generate_pio_header(circle ${CMAKE_CURRENT_LIST_DIR}/lcd.pio)
 
 pico_enable_stdio_usb(circle 1)
