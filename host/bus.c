@@ -1,0 +1,333 @@
+#include <errno.h>
+#include <fcntl.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "catd.h"
+
+#define MPRIS "org.mpris.MediaPlayer2."
+#define NOTIF "org.freedesktop.Notifications"
+#define MAXP 16
+
+static sd_bus *user, *sys, *mon;
+
+typedef struct {
+    char name[128], owner[32];
+    bool playing;
+    uint64_t since;
+} player_t;
+static player_t pl[MAXP];
+
+static uint64_t now_us(void) {
+    uint64_t t;
+    sd_event_now(ev, CLOCK_MONOTONIC, &t);
+    return t;
+}
+
+static void music_update(void) {
+    player_t *best = NULL;
+    for (int i = 0; i < MAXP; i++)
+        if (pl[i].name[0] && pl[i].playing && (!best || pl[i].since > best->since))
+            best = &pl[i];
+    uint8_t playing = best != NULL;
+    if (!(st.have & H_MUSIC) || playing != st.playing) {
+        if (verbose)
+            say("music: %s", best ? best->name + strlen(MPRIS) : "stopped");
+        st.playing = playing;
+        st.have |= H_MUSIC;
+        pulse_capture(playing);
+        st_dirty(false);
+    }
+}
+
+static player_t *player(const char *name, bool make) {
+    player_t *free_slot = NULL;
+    for (int i = 0; i < MAXP; i++) {
+        if (pl[i].name[0] && !strcmp(pl[i].name, name))
+            return &pl[i];
+        if (!pl[i].name[0] && !free_slot)
+            free_slot = &pl[i];
+    }
+    if (!make || !free_slot)
+        return NULL;
+    memset(free_slot, 0, sizeof *free_slot);
+    snprintf(free_slot->name, sizeof free_slot->name, "%s", name);
+    return free_slot;
+}
+
+static void set_status(player_t *p, const char *status) {
+    bool playing = !strcmp(status, "Playing");
+    if (playing != p->playing) {
+        p->playing = playing;
+        p->since = now_us();
+    }
+}
+
+static int got_status(sd_bus_message *m, void *u, sd_bus_error *e) {
+    char *name = u;
+    const char *s;
+    player_t *p = player(name, false);
+    if (p && !sd_bus_message_is_method_error(m, NULL) && sd_bus_message_enter_container(m, 'v', "s") >= 0 &&
+        sd_bus_message_read(m, "s", &s) >= 0) {
+        set_status(p, s);
+        music_update();
+    }
+    free(name);
+    return 0;
+}
+
+static void add_player(const char *name, const char *owner) {
+    player_t *p = player(name, true);
+    if (!p)
+        return;
+    snprintf(p->owner, sizeof p->owner, "%s", owner);
+    sd_bus_call_method_async(user, NULL, name, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties", "Get",
+                             got_status, strdup(name), "ss", "org.mpris.MediaPlayer2.Player", "PlaybackStatus");
+}
+
+static int on_owner(sd_bus_message *m, void *u, sd_bus_error *e) {
+    const char *name, *old, *new;
+    if (sd_bus_message_read(m, "sss", &name, &old, &new) < 0 || strncmp(name, MPRIS, strlen(MPRIS)))
+        return 0;
+    player_t *p = player(name, false);
+    if (p)
+        p->name[0] = 0;
+    if (new[0])
+        add_player(name, new);
+    music_update();
+    return 0;
+}
+
+static int on_props(sd_bus_message *m, void *u, sd_bus_error *e) {
+    const char *iface, *key, *sender = sd_bus_message_get_sender(m);
+    if (!sender || sd_bus_message_read(m, "s", &iface) < 0 || sd_bus_message_enter_container(m, 'a', "{sv}") < 0)
+        return 0;
+    while (sd_bus_message_enter_container(m, 'e', "sv") > 0) {
+        if (sd_bus_message_read(m, "s", &key) < 0)
+            return 0;
+        const char *s;
+        if (!strcmp(key, "PlaybackStatus") && sd_bus_message_enter_container(m, 'v', "s") >= 0 &&
+            sd_bus_message_read(m, "s", &s) >= 0) {
+            for (int i = 0; i < MAXP; i++)
+                if (pl[i].name[0] && !strcmp(pl[i].owner, sender))
+                    set_status(&pl[i], s);
+            sd_bus_message_exit_container(m);
+        } else
+            sd_bus_message_skip(m, "v");
+        sd_bus_message_exit_container(m);
+    }
+    music_update();
+    return 0;
+}
+
+static int mpris_init(void) {
+    sd_bus_match_signal_async(user, NULL, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                              "NameOwnerChanged", on_owner, NULL, NULL);
+    sd_bus_add_match_async(user, NULL,
+                           "type='signal',path='/org/mpris/MediaPlayer2',interface='org.freedesktop.DBus.Properties',"
+                           "member='PropertiesChanged',arg0='org.mpris.MediaPlayer2.Player'",
+                           on_props, NULL, NULL);
+    sd_bus_message *r = NULL;
+    sd_bus_error err = SD_BUS_ERROR_NULL;
+    int ret = sd_bus_call_method(user, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                 "ListNames", &err, &r, "");
+    if (ret < 0)
+        return ret;
+    char **names = NULL;
+    sd_bus_message_read_strv(r, &names);
+    for (char **n = names; n && *n; n++) {
+        if (!strncmp(*n, MPRIS, strlen(MPRIS))) {
+            const char *owner;
+            sd_bus_message *o = NULL;
+            if (sd_bus_call_method(user, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                   "GetNameOwner", NULL, &o, "s", *n) >= 0 &&
+                sd_bus_message_read(o, "s", &owner) >= 0)
+                add_player(*n, owner);
+            sd_bus_message_unref(o);
+        }
+        free(*n);
+    }
+    free(names);
+    sd_bus_message_unref(r);
+    st.have |= H_MUSIC;
+    return 0;
+}
+
+static uint32_t open_ids[64];
+static int nopen;
+
+static void notes_update(void) {
+    uint8_t o = nopen > 0;
+    if (o != st.notes_open) {
+        st.notes_open = o;
+        st_dirty(false);
+    }
+}
+
+static int on_monitor(sd_bus_message *m, void *u, sd_bus_error *e) {
+    uint8_t type;
+    sd_bus_message_get_type(m, &type);
+    const char *member = sd_bus_message_get_member(m);
+    if (type == SD_BUS_MESSAGE_METHOD_CALL && member && !strcmp(member, "Notify")) {
+        const char *app;
+        uint32_t replaces;
+        if (sd_bus_message_read(m, "su", &app, &replaces) >= 0 && !replaces) {
+            st.notes++;
+            if (verbose)
+                say("notify: new from %s", app);
+            st_dirty(true);
+        }
+    } else if (type == SD_BUS_MESSAGE_METHOD_RETURN) {
+        uint32_t id;
+        const char *sig = sd_bus_message_get_signature(m, true);
+        if (sig && !strcmp(sig, "u") && sd_bus_message_read(m, "u", &id) >= 0) {
+            for (int i = 0; i < nopen; i++)
+                if (open_ids[i] == id)
+                    return 1;
+            if (nopen == 64)
+                memmove(open_ids, open_ids + 1, --nopen * sizeof *open_ids);
+            open_ids[nopen++] = id;
+            notes_update();
+        }
+    } else if (type == SD_BUS_MESSAGE_SIGNAL && member && !strcmp(member, "NotificationClosed")) {
+        uint32_t id;
+        if (sd_bus_message_read(m, "u", &id) >= 0)
+            for (int i = 0; i < nopen; i++)
+                if (open_ids[i] == id) {
+                    open_ids[i] = open_ids[--nopen];
+                    notes_update();
+                    break;
+                }
+    }
+    return 1;
+}
+
+static int notes_init(void) {
+    int r;
+    char addr[256];
+    const char *env = getenv("DBUS_SESSION_BUS_ADDRESS"), *rt = getenv("XDG_RUNTIME_DIR");
+    if (env)
+        snprintf(addr, sizeof addr, "%s", env);
+    else
+        snprintf(addr, sizeof addr, "unix:path=%s/bus", rt ? rt : "/run/user/1000");
+    if ((r = sd_bus_new(&mon)) < 0 || (r = sd_bus_set_monitor(mon, true)) < 0 ||
+        (r = sd_bus_set_address(mon, addr)) < 0 || (r = sd_bus_set_bus_client(mon, true)) < 0 ||
+        (r = sd_bus_start(mon)) < 0)
+        return r;
+    sd_bus_message *call = NULL;
+    sd_bus_message_new_method_call(mon, &call, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                   "org.freedesktop.DBus.Monitoring", "BecomeMonitor");
+    const char *rules[] = {"type='method_call',interface='" NOTIF "',member='Notify'",
+                           "type='method_return',sender='" NOTIF "'",
+                           "type='signal',interface='" NOTIF "',member='NotificationClosed'", NULL};
+    sd_bus_message_append_strv(call, (char **)rules);
+    sd_bus_message_append(call, "u", 0);
+    sd_bus_error err = SD_BUS_ERROR_NULL;
+    r = sd_bus_call(mon, call, 0, &err, NULL);
+    sd_bus_message_unref(call);
+    if (r < 0) {
+        say("notify: BecomeMonitor failed: %s", err.message);
+        sd_bus_error_free(&err);
+        return r;
+    }
+    sd_bus_add_filter(mon, NULL, on_monitor, NULL);
+    sd_bus_attach_event(mon, ev, 0);
+    st.have |= H_NOTES;
+    return 0;
+}
+
+static int batt_props(void) {
+    double pct;
+    int on_batt;
+    sd_bus_error e = SD_BUS_ERROR_NULL;
+    sd_bus_message *r = NULL;
+    int ret = sd_bus_get_property(sys, "org.freedesktop.UPower", "/org/freedesktop/UPower/devices/DisplayDevice",
+                                  "org.freedesktop.UPower.Device", "Percentage", &e, &r, "d");
+    if (ret < 0 || sd_bus_message_read(r, "d", &pct) < 0)
+        return sd_bus_message_unref(r), sd_bus_error_free(&e), ret < 0 ? ret : -EIO;
+    sd_bus_message_unref(r);
+    ret = sd_bus_get_property_trivial(sys, "org.freedesktop.UPower", "/org/freedesktop/UPower",
+                                      "org.freedesktop.UPower", "OnBattery", &e, 'b', &on_batt);
+    sd_bus_error_free(&e);
+    if (ret < 0)
+        return ret;
+    uint8_t b = lround(pct), c = !on_batt;
+    if (!(st.have & H_BATTERY) || b != st.battery || c != st.charging) {
+        if (verbose && c != st.charging)
+            say("battery: %s", c ? "on ac" : "on battery");
+        st.battery = b, st.charging = c, st.have |= H_BATTERY;
+        st_dirty(false);
+    }
+    return 0;
+}
+
+static int on_upower(sd_bus_message *m, void *u, sd_bus_error *e) {
+    batt_props();
+    return 0;
+}
+
+static int inhibit_fd = -1;
+
+static void inhibit(void) {
+    if (inhibit_fd >= 0)
+        return;
+    sd_bus_message *r = NULL;
+    int fd;
+    if (sd_bus_call_method(sys, "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager",
+                           "Inhibit", NULL, &r, "ssss", "sleep", "catd", "cat falls asleep first", "delay") >= 0 &&
+        sd_bus_message_read(r, "h", &fd) >= 0)
+        inhibit_fd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+    sd_bus_message_unref(r);
+}
+
+static int on_release(sd_event_source *s, uint64_t u, void *x) {
+    if (inhibit_fd >= 0)
+        close(inhibit_fd);
+    inhibit_fd = -1;
+    return 0;
+}
+
+static int on_sleep(sd_bus_message *m, void *u, sd_bus_error *e) {
+    int going;
+    if (sd_bus_message_read(m, "b", &going) < 0)
+        return 0;
+    if (verbose)
+        say("logind: %s", going ? "suspending" : "resumed");
+    st.suspend = going;
+    st.have |= H_IDLE;
+    st_dirty(true);
+    if (going)
+        sd_event_add_time_relative(ev, NULL, CLOCK_MONOTONIC, 300000, 0, on_release, NULL);
+    else
+        inhibit();
+    return 0;
+}
+
+int bus_init(void) {
+    int r;
+    if ((r = sd_bus_open_user(&user)) < 0)
+        return r;
+    sd_bus_attach_event(user, ev, 0);
+    if ((r = mpris_init()) < 0)
+        say("music: disabled (%s)", strerror(-r));
+    if ((r = notes_init()) < 0)
+        say("notify: disabled (%s)", strerror(-r));
+
+    if ((r = sd_bus_open_system(&sys)) < 0)
+        return r;
+    sd_bus_attach_event(sys, ev, 0);
+    sd_bus_match_signal_async(sys, NULL, "org.freedesktop.UPower", "/org/freedesktop/UPower",
+                              "org.freedesktop.DBus.Properties", "PropertiesChanged", on_upower, NULL, NULL);
+    sd_bus_match_signal_async(sys, NULL, "org.freedesktop.UPower", "/org/freedesktop/UPower/devices/DisplayDevice",
+                              "org.freedesktop.DBus.Properties", "PropertiesChanged", on_upower, NULL, NULL);
+    if ((r = batt_props()) < 0)
+        say("battery: disabled (%s)", strerror(-r));
+    sd_bus_match_signal_async(sys, NULL, "org.freedesktop.login1", "/org/freedesktop/login1",
+                              "org.freedesktop.login1.Manager", "PrepareForSleep", on_sleep, NULL, NULL);
+    inhibit();
+    st.have |= H_IDLE;
+    return 0;
+}

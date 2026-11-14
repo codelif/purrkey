@@ -1,0 +1,5 @@
+catd
+catkeys
+*.o
+idle-proto.[ch]
+units/catkeys.socket

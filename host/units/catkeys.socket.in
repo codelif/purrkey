@@ -1,0 +1,11 @@
+[Unit]
+Description=cat keypress counter socket
+
+[Socket]
+ListenSequentialPacket=/run/catkeys.sock
+SocketUser=root
+SocketGroup=@GROUP@
+SocketMode=0660
+
+[Install]
+WantedBy=sockets.target

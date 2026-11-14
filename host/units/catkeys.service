@@ -1,0 +1,37 @@
+[Unit]
+Description=cat keypress counter
+Requires=catkeys.socket
+
+[Service]
+ExecStart=/usr/local/bin/catkeys
+User=catkeys
+Group=catkeys
+Restart=always
+RestartSec=2
+UMask=0077
+DevicePolicy=closed
+DeviceAllow=char-input r
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources

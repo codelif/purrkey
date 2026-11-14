@@ -1,0 +1,12 @@
+[Unit]
+Description=cat status link for the rp2350-geek
+PartOf=hyprland-session.target
+After=hyprland-session.target
+
+[Service]
+ExecStart=%h/.local/bin/catd
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=hyprland-session.target
