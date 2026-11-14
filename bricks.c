@@ -20,12 +20,15 @@
 #define RING 2
 #define RING_CELLS (COLS * ROWS - (COLS - 2 * RING) * (ROWS - 2 * RING))
 #define SPAWN_US 500000
+#define TC 9
+#define TR 7
 
 typedef struct {
     uint8_t hp;
     bool ring;
-    uint16_t color, crack;
+    uint16_t color, light, dark, crack;
     uint32_t seed;
+    uint64_t mask;
 } brick_t;
 
 static brick_t bricks[ROWS][COLS];
@@ -43,27 +46,42 @@ static uint16_t hsv565(float h, float s, float v) {
     return ((int)((r + m) * 31) << 11) | ((int)((g + m) * 63) << 5) | (int)((b + m) * 31);
 }
 
-static uint16_t darken(uint16_t c) {
-    return (((c >> 11) / 4) << 11) | ((((c >> 5) & 63) / 4) << 5) | ((c & 31) / 4);
+static uint16_t mix(uint16_t a, uint16_t b, float t) {
+    int ra = a >> 11, ga = (a >> 5) & 63, ba = a & 31;
+    int rb = b >> 11, gb = (b >> 5) & 63, bb = b & 31;
+    return ((int)(ra + (rb - ra) * t) << 11) | ((int)(ga + (gb - ga) * t) << 5) | (int)(ba + (bb - ba) * t);
 }
 
-static void crack(uint16_t *f, int x0, int y0, uint32_t seed, uint16_t c) {
-    uint32_t s = seed | 1;
-    if (xs(&s) & 1) {
-        int y = 2 + xs(&s) % (BH - 4);
-        for (int x = 0; x < BW; x++) {
-            put(f, x0 + x, y0 + y, c);
-            y += (int)(xs(&s) % 3) - 1;
-            y = y < 0 ? 0 : y >= BH ? BH - 1 : y;
-            put(f, x0 + x, y0 + y, c);
-        }
-    } else {
-        int x = 2 + xs(&s) % (BW - 4);
-        for (int y = 0; y < BH; y++) {
-            put(f, x0 + x, y0 + y, c);
-            x += (int)(xs(&s) % 3) - 1;
-            x = x < 0 ? 0 : x >= BW ? BW - 1 : x;
-            put(f, x0 + x, y0 + y, c);
+static uint16_t texel(const brick_t *b, int i) {
+    uint32_t h = b->seed ^ (i * 0x9E3779B9u);
+    h ^= h >> 16;
+    h *= 0x7FEB352Du;
+    h ^= h >> 15;
+    h %= 20;
+    return h < 12 ? b->color : h < 17 ? b->light : b->dark;
+}
+
+static void grow(brick_t *b, int c0, int r0, int n) {
+    static const int8_t dir[8][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+    int tc[16] = {c0}, tr[16] = {r0}, nt = 1;
+    uint32_t s = get_rand_32() | 1;
+    b->mask |= 1ull << (r0 * TC + c0);
+    for (int k = 0; k < n; k++) {
+        int i = xs(&s) % nt, c = tc[i], r = tr[i];
+        int d0 = (c - c0) * (c - c0) + (r - r0) * (r - r0);
+        for (int tries = 0; tries < 6; tries++) {
+            const int8_t *d = dir[xs(&s) % 8];
+            int nc = c + d[0], nr = r + d[1];
+            if (nc < 0 || nc >= TC || nr < 0 || nr >= TR)
+                continue;
+            if ((nc - c0) * (nc - c0) + (nr - r0) * (nr - r0) < d0)
+                continue;
+            b->mask |= 1ull << (nr * TC + nc);
+            if (xs(&s) % 4 == 0 && nt < 16)
+                i = nt++;
+            tc[i] = nc;
+            tr[i] = nr;
+            break;
         }
     }
 }
@@ -81,6 +99,7 @@ static bool ball_near(int r, int c, int pad) {
 
 static void spawn(int r, int c) {
     bricks[r][c].hp = 3;
+    bricks[r][c].mask = 0;
     bricks[r][c].seed = get_rand_32();
 }
 
@@ -95,7 +114,9 @@ static void init_bricks(void) {
             float cy = r * CELL_H + CELL_H / 2.f - LCD_H / 2.f;
             float h = atan2f(cy, cx) * 180.f / (float)M_PI + 180.f;
             b->color = hsv565(h >= 360.f ? 0.f : h, 0.8f, 1.f);
-            b->crack = darken(b->color);
+            b->light = mix(b->color, 0xFFFF, 0.25f);
+            b->dark = mix(b->color, 0x0000, 0.15f);
+            b->crack = mix(b->color, 0x0000, 0.75f);
             if (get_rand_32() & 1)
                 spawn(r, c);
         }
@@ -136,7 +157,7 @@ static void maybe_spawn(void) {
 
 static void collide(void) {
     int hr = -1, hc = -1;
-    float best = 0;
+    float best = 0, hx = 0, hy = 0;
     for (int r = 0; r < ROWS; r++)
         for (int c = 0; c < COLS; c++) {
             if (!bricks[r][c].hp)
@@ -148,6 +169,7 @@ static void collide(void) {
             if (d2 < R * R && R * R - d2 > best) {
                 best = R * R - d2;
                 hr = r, hc = c;
+                hx = qx - x, hy = qy - y;
             }
         }
     if (hr < 0)
@@ -164,7 +186,11 @@ static void collide(void) {
         by += by < rcy ? -oy : oy;
         vy = by < rcy ? -fabsf(vy) : fabsf(vy);
     }
-    bricks[hr][hc].hp--;
+    brick_t *b = &bricks[hr][hc];
+    if (--b->hp) {
+        int tc = hx / 2, tr = hy / 2;
+        grow(b, tc < TC ? tc : TC - 1, tr < TR ? tr : TR - 1, b->hp == 2 ? 7 : 11);
+    }
 }
 
 static void step(void) {
@@ -193,11 +219,12 @@ static void draw(uint16_t *f) {
                 continue;
             int x, y;
             brick_rect(r, c, &x, &y);
-            fill_rect(f, x, y, BW, BH, b->color);
-            if (b->hp <= 2)
-                crack(f, x, y, b->seed, b->crack);
-            if (b->hp == 1)
-                crack(f, x, y, b->seed * 2654435761u, b->crack);
+            for (int tr = 0; tr < TR; tr++)
+                for (int tc = 0; tc < TC; tc++) {
+                    int i = tr * TC + tc;
+                    uint16_t col = b->mask >> i & 1 ? b->crack : texel(b, i);
+                    fill_rect(f, x + tc * 2, y + tr * 2, 2, tr == TR - 1 ? BH - 2 * (TR - 1) : 2, col);
+                }
         }
 
     int cx = lroundf(bx), cy = lroundf(by);
