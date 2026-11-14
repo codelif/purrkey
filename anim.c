@@ -1,0 +1,411 @@
+#include <math.h>
+#include <string.h>
+
+#include "cat.h"
+#include "gfx.h"
+#include "link.h"
+#include "tune.h"
+
+#define PI 3.1415926f
+
+static pose_t P;
+static uint32_t rng;
+
+static float rnd(void) { return (xs(&rng) >> 8) * (1.f / 16777216.f); }
+static float range(float a, float b) { return a + (b - a) * rnd(); }
+static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
+static float ease_io(float p) {
+    p = clampf(p, 0, 1);
+    return p < .5f ? 4 * p * p * p : 1 - (-2 * p + 2) * (-2 * p + 2) * (-2 * p + 2) / 2;
+}
+static float approach(float x, float target, float rate) { return x + (target - x) * (1 - expf(-rate * DT)); }
+static float pulse(float t, float in, float hold, float out) {
+    if (t < 0)
+        return 0;
+    if (t < in)
+        return ease_io(t / in);
+    if (t < in + hold)
+        return 1;
+    return 1 - ease_io((t - in - hold) / out);
+}
+static void spring(float *x, float *v, float target, float w, float z) {
+    *v += (-w * w * (*x - target) - 2 * z * w * *v) * DT;
+    *x += *v * DT;
+}
+
+static float t;
+static float head_y = 120, head_v, paw_y = 40, paw_v, paw_delay = 0.25f;
+static float idle_gaze, gaze_from, gaze_to, gaze_t = 1, gaze_dur = 1, gaze_hold = 1.5f, gaze_v, gaze_yv;
+static float blink_t = -1, blink_next = 2;
+static bool blink_slow;
+static float ear_t[2] = {9, 9}, ear_next = 4;
+static float wh_t = 9, wh_next = 6;
+static float yawn_t = -1, yawn_next = 12;
+
+static cat_state_t prev;
+static uint16_t have_prev;
+static float bl = 90;
+static float squint_hold, perk_hold, meter_hold, squint, meter_to, pupil = 1, unplug_t = 9;
+static float flinch_t = 9, cover_t, bolt_t = 9, happy_t, ws_t, cursor_t = 99,
+             keys_t = 99;
+static float ws_dir, cur_gx, cur_gy;
+static float bob, bob_v, last_beat = -99, beat_period = 0.5f, synth_next;
+static int beat_n, tap_queue, tap_side;
+static float tap_cool, tap_t[2] = {9, 9};
+static float puff, sleep_amt, flat, perk, arm[2], happy, sweat_t = -1, sweat_next, zzz_next, pant;
+static bool was_asleep;
+
+void anim_init(uint32_t seed) {
+    rng = seed | 1;
+    memset(&P, 0, sizeof P);
+}
+
+const pose_t *anim_pose(void) { return &P; }
+float anim_backlight(void) { return bl; }
+
+void anim_pet(void) {
+    happy_t = 1.6f;
+    if (sleep_amt > 0.5f)
+        sleep_amt = 0.4f;
+}
+
+static void start_blink(bool slow) {
+    blink_t = 0;
+    blink_slow = slow;
+}
+
+static float blink_amt(void) {
+    if (blink_t < 0)
+        return 0;
+    if (blink_slow)
+        return pulse(blink_t, 0.5f, 0.5f, 0.6f);
+    return pulse(blink_t, 0.072f, 0.027f, 0.081f);
+}
+
+static void spawn(part_t *a, float x, float y, float life, float size) {
+    for (int i = 0; i < NPART; i++)
+        if (a[i].life <= 0) {
+            a[i] = (part_t){x, y, 0, life, size};
+            return;
+        }
+}
+
+static void age(part_t *a) {
+    for (int i = 0; i < NPART; i++)
+        if (a[i].life > 0 && (a[i].age += DT) >= a[i].life)
+            a[i].life = 0;
+}
+
+static void beat(bool asleep, float tired) {
+    last_beat = t;
+    beat_n++;
+    if (asleep) {
+        ear_t[beat_n & 1] = 0;
+        return;
+    }
+    bob_v += 70 * T(BOB_AMP) * tired;
+    if ((beat_n & 3) == 0) {
+        ear_t[(beat_n >> 2) & 1] = 0;
+        if (rnd() < 0.6f)
+            spawn(P.notes, rnd() < 0.5f ? range(28, 60) : range(180, 212), range(70, 90), 2.4f, range(0.8f, 1.2f));
+    }
+}
+
+static void react(void) {
+    const cat_state_t *s = &link_state;
+    uint16_t h = s->have, hp = have_prev;
+    bool asleep = sleep_amt > 0.5f;
+    float tired = (h & H_BATTERY) && s->battery <= T(LOW_BATT) && !s->charging ? 0.5f : 1;
+
+    if (h & H_VOLUME) {
+        if ((hp & H_VOLUME) && s->volume != prev.volume) {
+            perk_hold = 0.35f;
+            meter_hold = 1.1f;
+            if (s->volume >= T(LOUD) && s->volume > prev.volume)
+                cover_t = 2.6f;
+        }
+        meter_to = s->volume / 100.f;
+    }
+    bool muted = (h & H_VOLUME) && s->muted;
+
+    if ((h & H_BRIGHT) && (hp & H_BRIGHT) && s->bright != prev.bright)
+        squint_hold = 0.3f;
+    float target_bl = T(BL_IDLE);
+    if (h & H_BRIGHT)
+        target_bl = T(BL_MIN) + (T(BL_MAX) - T(BL_MIN)) * powf(s->bright / 100.f, T(BL_GAMMA));
+    target_bl += (T(BL_SLEEP) - target_bl) * sleep_amt;
+    bl = approach(bl, target_bl, 10);
+
+    bool playing = (h & H_MUSIC) && s->playing;
+    if (playing) {
+        if ((hp & H_MUSIC) && s->beats != prev.beats) {
+            if (s->beat_ms >= 250 && s->beat_ms <= 1500)
+                beat_period = s->beat_ms / 1000.f;
+            beat(asleep, tired);
+            synth_next = t + beat_period;
+        } else if (t - last_beat > 1.5f && s->beat_ms >= 250 && s->beat_ms <= 1500 && t >= synth_next) {
+            beat_period = s->beat_ms / 1000.f;
+            beat(asleep, tired);
+            synth_next = t + beat_period;
+        }
+    }
+
+    if ((h & H_KEYS) && (hp & H_KEYS)) {
+        uint16_t d = s->keys - prev.keys;
+        if (d) {
+            tap_queue += d;
+            if (tap_queue > 4)
+                tap_queue = 4;
+            keys_t = 0;
+        }
+    }
+
+    if ((h & H_WORKSPACE) && (hp & H_WORKSPACE) && s->workspace != prev.workspace) {
+        ws_dir = s->workspace > prev.workspace ? 1 : -1;
+        ws_t = T(WS_HOLD);
+    }
+
+    if ((h & H_CURSOR) && (!(hp & H_CURSOR) || s->cur_x != prev.cur_x || s->cur_y != prev.cur_y)) {
+        cur_gx = s->cur_x / 32767.5f - 1;
+        cur_gy = s->cur_y / 32767.5f - 1;
+        if (hp & H_CURSOR)
+            cursor_t = 0;
+    }
+
+    if ((h & H_NOTES) && (hp & H_NOTES) && s->notes != prev.notes && !asleep)
+        flinch_t = 0;
+    P.dot = approach(P.dot, (h & H_NOTES) && s->notes_open ? 1 : 0, 8);
+
+    if ((h & H_BATTERY) && (hp & H_BATTERY) && s->charging && !prev.charging) {
+        bolt_t = 0;
+        unplug_t = 9;
+        perk_hold = 0.5f;
+        head_v -= 60;
+    }
+    if ((h & H_BATTERY) && (hp & H_BATTERY) && !s->charging && prev.charging) {
+        unplug_t = 0;
+        bolt_t = 9;
+    }
+    P.unplug = pulse(unplug_t, 0.12f, 0.9f, 0.6f);
+    P.unplug_k = clampf(unplug_t / 1.62f, 0, 1);
+
+    float temp = (h & H_TEMP) ? s->temp : 0;
+    bool hot = temp >= T(HOT);
+    pant = approach(pant, temp >= T(PANT) && !asleep ? 1 : 0, 3);
+
+    bool sleep = (h & H_IDLE) && (s->idle || s->suspend) && happy_t <= 0;
+    sleep_amt = approach(sleep_amt, sleep ? 1 : 0, sleep ? 1.2f : 3);
+    if (was_asleep && sleep_amt < 0.5f) {
+        yawn_t = 0;
+        head_v -= 90;
+    }
+    was_asleep = sleep_amt > 0.5f;
+
+    P.mic = approach(P.mic, (h & H_MIC) && s->mic ? 1 : 0, 8);
+    P.cam = approach(P.cam, (h & H_CAM) && s->cam ? 1 : 0, 8);
+
+    bool question = playing && muted && !asleep;
+    P.question = approach(P.question, question ? 1 : 0, 6);
+
+    float flinch = pulse(flinch_t, 0.06f, 0.12f, 0.35f) * T(FLINCH);
+    float flat_target = fmaxf(muted ? 1 : 0, fmaxf(flinch * 0.7f, sleep_amt * 0.3f));
+    flat_target = fmaxf(flat_target, fmaxf(happy * 0.2f, P.unplug * 0.5f));
+    flat = approach(flat, flat_target, 9);
+    perk = approach(perk, perk_hold > 0 ? 1 : 0, perk_hold > 0 ? 16 : 4);
+    squint = approach(squint, squint_hold > 0 ? 1 : 0, squint_hold > 0 ? 16 : 5);
+    P.meter = approach(P.meter, meter_hold > 0 ? 1 : 0, meter_hold > 0 ? 14 : 4);
+    P.meter_v = P.meter < 0.01f ? meter_to : approach(P.meter_v, meter_to, 12);
+
+    if (hot && sweat_t < 0 && t >= sweat_next) {
+        sweat_t = 0;
+        sweat_next = t + range(2.5f, 4.5f);
+    }
+
+    bool typing = keys_t < 0.6f;
+    for (int i = 0; i < 2; i++) {
+        bool cov = cover_t > 0 && !asleep && (i == 0 || !typing);
+        arm[i] = approach(arm[i], cov ? 1 : 0, cov ? 9 : 6);
+    }
+
+    if (tap_queue > 0 && tap_cool <= 0 && !asleep) {
+        bool snap = playing && last_beat > 0;
+        float to_beat = snap ? beat_period - fmodf(t - last_beat, beat_period) : 1;
+        if (!snap || to_beat < 0.03f || to_beat > 0.14f) {
+            int i = tap_side;
+            if (arm[i] > 0.3f)
+                i = !i;
+            if (arm[i] <= 0.3f) {
+                tap_t[i] = 0;
+                tap_side = !i;
+            }
+            tap_queue--;
+            tap_cool = 0.075f;
+        }
+    }
+
+    pupil = approach(pupil, 1 + ((h & H_BRIGHT) ? T(PUPIL_DIM) * (1 - s->bright / 100.f) : 0), 6);
+    P.pupil_w = pupil - flinch * 0.3f;
+    P.sweat = sweat_t;
+
+    float g = idle_gaze, gy = 0;
+    if (ws_t > 0)
+        g = ws_dir;
+    else if (cursor_t < T(CURSOR_HOLD))
+        g = clampf(cur_gx, -1, 1), gy = clampf(cur_gy, -1, 1);
+    if (asleep)
+        g = 0, gy = 0;
+    spring(&P.gaze_x, &gaze_v, g, 18, 0.9f);
+    spring(&P.gaze_y, &gaze_yv, gy, 18, 0.9f);
+
+    float lid = blink_amt();
+    lid = fmaxf(lid, (1 - tired) * 0.7f);
+    lid = fmaxf(lid, squint * 0.45f);
+    lid = fmaxf(lid, P.unplug * 0.3f);
+    lid = fmaxf(lid, arm[0] * arm[1] * 0.5f);
+    lid = fmaxf(lid, sleep_amt);
+    float m = pulse(yawn_t, 0.5f, 0.9f, 0.5f);
+    lid = fmaxf(lid, clampf(m * 1.2f, 0, 1));
+    happy = approach(happy, happy_t > 0 ? 1 : 0, 10);
+
+    float breath = sinf(t * 2 * PI / (3.8f + sleep_amt * 1.6f));
+    float s_amt = clampf(-head_v * 0.0006f, -0.12f, 0.12f);
+    puff = approach(puff, hot ? 0.035f : 0, 2);
+    P.sy = 1 + s_amt + (0.008f + 0.006f * sleep_amt) * breath + puff;
+    P.sx = 1 - 0.7f * s_amt + puff;
+
+    float purr = happy * 0.9f * sinf(t * 58);
+    P.hx = 120 + P.gaze_x * 3 + purr;
+    P.hy = HEAD_Y + head_y - m * 3 + (0.5f + sleep_amt) * breath + bob + flinch * 5 + P.unplug * 3 + sleep_amt * T(SINK);
+    P.face = P.gaze_x * 5;
+    P.tilt = approach(P.tilt, P.question * 0.16f + (ws_t > 0 ? ws_dir * 0.05f : 0), 6);
+
+    P.lid = lid;
+    P.happy = happy;
+    P.yawn = m;
+    P.pant = pant * (0.32f + 0.14f * sinf(t * 2 * PI * (playing ? 1 / beat_period : 3)));
+    P.blush = 0.45f + happy * 0.35f;
+
+    for (int i = 0; i < 2; i++) {
+        float sg = i ? 1 : -1;
+        float twitch = 0.32f * expf(-ear_t[i] * 7) * sinf(ear_t[i] * 28);
+        float a = twitch + m * 0.18f - perk * 0.16f - ((h & H_MIC) && s->mic ? 0.08f : 0) + flat * 0.85f;
+        P.ear[i] = sg * a;
+    }
+    P.ear_flat = flat;
+
+    for (int i = 0; i < 2; i++) {
+        float sg = i ? 1 : -1;
+        P.paw_x[i] = 120 + sg * 36 + P.gaze_x * 2;
+        P.paw_y[i] = 131 + paw_y - 7 * T(TAP_AMP) * pulse(tap_t[i], 0.05f, 0.f, 0.09f) + sleep_amt * 3;
+        P.arm[i] = arm[i];
+    }
+
+    float shimmer = playing ? s->level / 255.f * 0.06f * sinf(t * 41) : 0;
+    P.whisker = 0.10f * expf(-wh_t * 5) * sinf(wh_t * 38) + m * 0.12f + shimmer + pant * 0.05f;
+
+    P.bolt = pulse(bolt_t, 0.1f, 1.6f, 0.4f);
+
+    if (sleep_amt > 0.6f && t >= zzz_next) {
+        spawn(P.z, 168, P.hy - 52, 2.6f, 1);
+        zzz_next = t + 1.1f;
+    }
+
+    prev = *s;
+    have_prev = h;
+}
+
+static void idle(void) {
+    bool asleep = sleep_amt > 0.5f;
+
+    if (gaze_t < gaze_dur) {
+        gaze_t += DT;
+        idle_gaze = gaze_from + (gaze_to - gaze_from) * ease_io(gaze_t / gaze_dur);
+    } else if ((gaze_hold -= DT) <= 0) {
+        static const float spots[] = {-1, -0.55f, 0, 0, 0.55f, 1};
+        float to;
+        do
+            to = spots[xs(&rng) % 6];
+        while (to == gaze_to);
+        gaze_from = idle_gaze;
+        gaze_to = to;
+        gaze_t = 0;
+        gaze_dur = range(0.3f, 0.55f);
+        gaze_hold = range(T(GLANCE_MIN), T(GLANCE_MAX));
+        if (rnd() < 0.4f && blink_t < 0 && yawn_t < 0)
+            start_blink(false);
+    }
+
+    if (blink_t >= 0) {
+        blink_t += DT;
+        if (blink_t > (blink_slow ? 1.6f : 0.18f)) {
+            blink_t = -1;
+            if (!blink_slow && rnd() < 0.15f)
+                blink_next = 0.12f;
+        }
+    } else if ((blink_next -= DT) <= 0 && yawn_t < 0 && !asleep) {
+        start_blink(rnd() < 0.12f);
+        blink_next = range(T(BLINK_MIN), T(BLINK_MAX));
+    }
+
+    if ((ear_next -= DT) <= 0) {
+        int i = xs(&rng) & 1;
+        ear_t[i] = 0;
+        if (rnd() < 0.2f)
+            ear_t[!i] = 0;
+        ear_next = range(3, 9) * (asleep ? 2.5f : 1);
+    }
+
+    if ((wh_next -= DT) <= 0 && !asleep) {
+        wh_t = 0;
+        wh_next = range(4, 10);
+    }
+
+    if (yawn_t >= 0) {
+        yawn_t += DT;
+        if (yawn_t > 1.9f) {
+            yawn_t = -1;
+            wh_t = 0;
+        }
+    } else if ((yawn_next -= DT) <= 0 && blink_t < 0 && !asleep) {
+        yawn_t = 0;
+        yawn_next = range(T(YAWN_MIN), T(YAWN_MAX));
+    }
+}
+
+void anim_step(void) {
+    t += DT;
+    spring(&head_y, &head_v, 0, 13, 0.42f);
+    if (paw_delay > 0)
+        paw_delay -= DT;
+    else
+        spring(&paw_y, &paw_v, 0, 16, 0.38f);
+    spring(&bob, &bob_v, 0, 15, 0.38f);
+    for (int i = 0; i < 2; i++) {
+        tap_t[i] += DT;
+        ear_t[i] += DT;
+    }
+    wh_t += DT;
+    squint_hold -= DT;
+    perk_hold -= DT;
+    meter_hold -= DT;
+    unplug_t += DT;
+    flinch_t += DT;
+    bolt_t += DT;
+    cursor_t += DT;
+    keys_t += DT;
+    if (cover_t > 0)
+        cover_t -= DT;
+    if (happy_t > 0)
+        happy_t -= DT;
+    if (ws_t > 0)
+        ws_t -= DT;
+    if (tap_cool > 0)
+        tap_cool -= DT;
+    if (sweat_t >= 0 && (sweat_t += DT) > 1.6f)
+        sweat_t = -1;
+    age(P.notes);
+    age(P.z);
+
+    idle();
+    react();
+}

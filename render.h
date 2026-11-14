@@ -1,0 +1,26 @@
+#pragma once
+
+#include <stdint.h>
+
+#include "lcd.h"
+
+typedef struct {
+    float cx, cy, rx, ry;
+} ell_t;
+
+typedef struct {
+    float v[6], r, n[3][3], u[3][2], len[3];
+} tri_t;
+
+typedef struct {
+    float p[12][2];
+    int n;
+    float hw;
+} poly_t;
+
+void r_clear(uint16_t *f, uint16_t c);
+void r_ellipse(uint16_t *f, const ell_t *e, const ell_t *clip, uint16_t c, float alpha);
+void r_ell_fill(uint16_t *f, const ell_t *e, float grow, const ell_t *clip, float ly, uint16_t c, float alpha);
+void r_tri_init(tri_t *t, float r);
+void r_triangle(uint16_t *f, const tri_t *t, const ell_t *occ, uint16_t c);
+void r_stroke(uint16_t *f, const poly_t *l, uint16_t c, float alpha);

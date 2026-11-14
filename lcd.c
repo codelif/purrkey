@@ -1,5 +1,6 @@
 #include "lcd.h"
 
+#include "hardware/clocks.h"
 #include "hardware/dma.h"
 #include "hardware/pio.h"
 #include "hardware/pwm.h"
@@ -21,7 +22,8 @@
 #define SM_TX16 1
 #define SM_SCAN 2
 #define SM_CTL 3
-#define SCAN_CLKDIV 12
+#define SPI_HZ 75000000u
+#define SCAN_HZ 6250000u
 
 static const PIO pio = pio0;
 
@@ -83,13 +85,13 @@ static void cmd(uint8_t c, const uint8_t *data, size_t len) {
     ctl(1, 1);
 }
 
-static void tx_sm_init(uint sm, uint off, uint bits) {
-    pio_sm_config c = lcd_tx_program_get_default_config(off);
+static void tx_sm_init(uint sm, uint off, bool three, float div, uint bits) {
+    pio_sm_config c = three ? lcd_tx3_program_get_default_config(off) : lcd_tx_program_get_default_config(off);
     sm_config_set_out_pins(&c, PIN_MOSI, 1);
     sm_config_set_sideset_pins(&c, PIN_SCK);
     sm_config_set_out_shift(&c, false, true, bits);
     sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
-    sm_config_set_clkdiv_int_frac(&c, 1, 0);
+    sm_config_set_clkdiv(&c, div);
     pio_sm_init(pio, sm, off, &c);
 }
 
@@ -109,7 +111,7 @@ static void scan_sm_init(void) {
     sm_config_set_sideset_pins(&c, PIN_SCK);
     sm_config_set_out_shift(&c, false, false, 32);
     sm_config_set_in_shift(&c, false, false, 32);
-    sm_config_set_clkdiv_int_frac(&c, SCAN_CLKDIV, 0);
+    sm_config_set_clkdiv_int_frac(&c, clock_get_hz(clk_sys) / SCAN_HZ, 0);
     pio_sm_init(pio, SM_SCAN, scan_off, &c);
 
     pio_set_irq0_source_enabled(pio, pis_interrupt0, true);
@@ -151,9 +153,13 @@ void lcd_init(void) {
     for (uint sm = 0; sm < 4; sm++)
         pio_sm_claim(pio, sm);
 
-    uint tx_off = pio_add_program(pio, &lcd_tx_program);
-    tx_sm_init(SM_TX8, tx_off, 8);
-    tx_sm_init(SM_TX16, tx_off, 16);
+    uint32_t sys = clock_get_hz(clk_sys);
+    uint n = (sys + SPI_HZ / 2) / SPI_HZ;
+    bool three = n == 3;
+    uint tx_off = pio_add_program(pio, three ? &lcd_tx3_program : &lcd_tx_program);
+    float div = three ? 1.f : n / 2.f;
+    tx_sm_init(SM_TX8, tx_off, three, div, 8);
+    tx_sm_init(SM_TX16, tx_off, three, div, 16);
     scan_sm_init();
     bus_idle();
     pins_to_pio();
@@ -163,7 +169,7 @@ void lcd_init(void) {
     gpio_set_function(PIN_BL, GPIO_FUNC_PWM);
     uint slice = pwm_gpio_to_slice_num(PIN_BL);
     pwm_set_wrap(slice, 99);
-    pwm_set_clkdiv(slice, 50.f);
+    pwm_set_clkdiv(slice, sys / 3e6f);
     pwm_set_gpio_level(PIN_BL, 0);
     pwm_set_enabled(slice, true);
 

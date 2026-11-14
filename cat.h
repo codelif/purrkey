@@ -1,0 +1,31 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define DT (1.f / 58.8f)
+#define HEAD_Y 106.f
+#define NPART 8
+
+typedef struct {
+    float x, y, age, life, size;
+} part_t;
+
+typedef struct {
+    float hx, hy, sx, sy, tilt, face;
+    float gaze_x, gaze_y, pupil_w;
+    float lid, happy, yawn, pant;
+    float ear[2], ear_flat;
+    float paw_x[2], paw_y[2], arm[2];
+    float whisker, blush;
+    float meter, meter_v, dot, mic, cam, bolt, unplug, unplug_k, question, sweat;
+    part_t notes[NPART], z[NPART];
+} pose_t;
+
+void anim_init(uint32_t seed);
+void anim_step(void);
+void anim_pet(void);
+const pose_t *anim_pose(void);
+float anim_backlight(void);
+
+void draw_cat(uint16_t *f, const pose_t *p);
