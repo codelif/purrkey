@@ -1,10 +1,13 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+#include <systemd/sd-bus.h>
 
 #include "catd.h"
 
@@ -21,11 +24,56 @@ typedef struct {
 } player_t;
 static player_t pl[MAXP];
 
-static uint64_t now_us(void) {
-    uint64_t t;
-    sd_event_now(ev, CLOCK_MONOTONIC, &t);
-    return t;
+// sd-bus driven by hand: prepare syncs fd interest and timeout, io and timer just pump it
+typedef struct {
+    sd_bus *b;
+    lsrc_t *io, *tm, *pre;
+} pump_t;
+
+static void pump_stop(pump_t *k) {
+    loop_free(k->io);
+    loop_free(k->tm);
+    loop_free(k->pre);
+    k->io = k->tm = k->pre = NULL;
 }
+
+static void pump(pump_t *k) {
+    int r;
+    while ((r = sd_bus_process(k->b, NULL)) > 0)
+        ;
+    if (r < 0) {
+        say("dbus: connection lost (%s)", strerror(-r));
+        pump_stop(k);
+    }
+}
+
+static void pump_io(lsrc_t *s, int fd, int ev, void *u) { pump(u); }
+static void pump_tm(lsrc_t *s, void *u) { pump(u); }
+
+static void pump_pre(lsrc_t *s, void *u) {
+    pump_t *k = u;
+    int e = sd_bus_get_events(k->b);
+    uint64_t t;
+    if (e < 0) {
+        pump_stop(k);
+        return;
+    }
+    loop_io_set(k->io, (e & POLLIN ? L_IN : 0) | (e & POLLOUT ? L_OUT : 0));
+    loop_timer_set(k->tm, sd_bus_get_timeout(k->b, &t) < 0 ? L_NEVER : t);
+}
+
+static int pump_start(pump_t *k, sd_bus *b) {
+    int fd = sd_bus_get_fd(b);
+    if (fd < 0)
+        return fd;
+    k->b = b;
+    k->io = loop_io(fd, L_IN, pump_io, k);
+    k->tm = loop_timer(L_NEVER, pump_tm, k);
+    k->pre = loop_prepare(pump_pre, k);
+    return k->io && k->tm && k->pre ? 0 : -ENOMEM;
+}
+
+static pump_t user_pump, sys_pump, mon_pump;
 
 static void music_update(void) {
     player_t *best = NULL;
@@ -62,7 +110,7 @@ static void set_status(player_t *p, const char *status) {
     bool playing = !strcmp(status, "Playing");
     if (playing != p->playing) {
         p->playing = playing;
-        p->since = now_us();
+        p->since = loop_now();
     }
 }
 
@@ -234,7 +282,7 @@ static int notes_init(void) {
         return r;
     }
     sd_bus_add_filter(mon, NULL, on_monitor, NULL);
-    sd_bus_attach_event(mon, ev, 0);
+    pump_start(&mon_pump, mon);
     st.have |= H_NOTES;
     return 0;
 }
@@ -312,11 +360,10 @@ static void inhibit(void) {
     sd_bus_message_unref(r);
 }
 
-static int on_release(sd_event_source *s, uint64_t u, void *x) {
+static void on_release(lsrc_t *s, void *u) {
     if (inhibit_fd >= 0)
         close(inhibit_fd);
     inhibit_fd = -1;
-    return 0;
 }
 
 static int on_sleep(sd_bus_message *m, void *u, sd_bus_error *e) {
@@ -329,7 +376,7 @@ static int on_sleep(sd_bus_message *m, void *u, sd_bus_error *e) {
     st.have |= H_IDLE;
     st_dirty(true);
     if (going)
-        sd_event_add_time_relative(ev, NULL, CLOCK_MONOTONIC, 300000, 0, on_release, NULL);
+        loop_once(300000, on_release, NULL);
     else
         inhibit();
     return 0;
@@ -339,7 +386,8 @@ int bus_init(void) {
     int r;
     if ((r = sd_bus_open_user(&user)) < 0)
         return r;
-    sd_bus_attach_event(user, ev, 0);
+    if ((r = pump_start(&user_pump, user)) < 0)
+        return r;
     if ((r = mpris_init()) < 0)
         say("music: disabled (%s)", strerror(-r));
     if ((r = notes_init()) < 0)
@@ -347,7 +395,8 @@ int bus_init(void) {
 
     if ((r = sd_bus_open_system(&sys)) < 0)
         return r;
-    sd_bus_attach_event(sys, ev, 0);
+    if ((r = pump_start(&sys_pump, sys)) < 0)
+        return r;
     sd_bus_match_signal_async(sys, NULL, "org.freedesktop.UPower", "/org/freedesktop/UPower",
                               "org.freedesktop.DBus.Properties", "PropertiesChanged", on_upower, NULL, NULL);
     sd_bus_match_signal_async(sys, NULL, "org.freedesktop.UPower", "/org/freedesktop/UPower/devices/DisplayDevice",

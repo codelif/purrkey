@@ -110,17 +110,17 @@ static void event(char *l) {
         monitors();
 }
 
-static int on_event(sd_event_source *s, int fd, uint32_t re, void *u) {
+static void on_event(lsrc_t *s, int fd, int re, void *u) {
     char buf[1024];
     ssize_t n = read(fd, buf, sizeof buf);
     if (n <= 0) {
         if (n < 0 && errno == EAGAIN)
-            return 0;
+            return;
         say("hyprland: event socket closed");
-        sd_event_source_disable_unref(s);
+        loop_free(s);
         close(fd);
         st.have &= ~(H_WORKSPACE | H_CURSOR);
-        return 0;
+        return;
     }
     for (ssize_t i = 0; i < n; i++) {
         if (buf[i] != '\n') {
@@ -132,19 +132,18 @@ static int on_event(sd_event_source *s, int fd, uint32_t re, void *u) {
         event(line);
         line_n = 0;
     }
-    return 0;
 }
 
-static int on_cursor(sd_event_source *s, uint64_t usec, void *u) {
-    sd_event_source_set_time(s, usec + 50000);
+static void on_cursor(lsrc_t *s, void *u) {
+    loop_timer_set(s, loop_now() + 50000);
     if (st.idle || st.suspend)
-        return 0;
+        return;
     char buf[64];
     if (request("cursorpos", buf, sizeof buf) <= 0)
-        return 0;
+        return;
     int x, y;
     if (sscanf(buf, "%d, %d", &x, &y) != 2 || (x == last_x && y == last_y))
-        return 0;
+        return;
     last_x = x, last_y = y;
     double fx = (x - box[0]) / box[2], fy = (y - box[1]) / box[3];
     fx = fx < 0 ? 0 : fx > 1 ? 1 : fx;
@@ -153,7 +152,6 @@ static int on_cursor(sd_event_source *s, uint64_t usec, void *u) {
     st.cur_y = fy * 65535 + 0.5;
     st.have |= H_CURSOR;
     st_dirty(false);
-    return 0;
 }
 
 int hypr_init(void) {
@@ -170,13 +168,7 @@ int hypr_init(void) {
         return ev_fd;
     struct timeval tv = {0, 0};
     setsockopt(ev_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-    sd_event_add_io(ev, NULL, ev_fd, EPOLLIN, on_event, NULL);
-    uint64_t t;
-    sd_event_now(ev, CLOCK_MONOTONIC, &t);
-    sd_event_source *cs;
-    sd_event_add_time(ev, &cs, CLOCK_MONOTONIC, t + 50000, 5000, on_cursor, NULL);
-    sd_event_source_set_enabled(cs, SD_EVENT_ON);
-    sd_event_source_set_floating(cs, true);
-    sd_event_source_unref(cs);
+    loop_io(ev_fd, L_IN, on_event, NULL);
+    loop_timer(loop_now() + 50000, on_cursor, NULL);
     return 0;
 }

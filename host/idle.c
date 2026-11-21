@@ -39,20 +39,21 @@ static void global_remove(void *d, struct wl_registry *r, uint32_t name) {}
 
 static const struct wl_registry_listener reg_l = {global, global_remove};
 
-static int on_wl(sd_event_source *s, int fd, uint32_t re, void *u) {
+static lsrc_t *wl_io, *wl_pre;
+
+static void on_wl(lsrc_t *s, int fd, int re, void *u) {
     if (wl_display_dispatch(dpy) < 0) {
         say("idle: wayland connection lost");
-        sd_event_source_disable_unref(s);
+        loop_free(wl_io);
+        loop_free(wl_pre);
         st.idle = 0;
         st_dirty(false);
     }
-    return 0;
 }
 
-static int on_prepare(sd_event_source *s, void *u) {
+static void on_prepare(lsrc_t *s, void *u) {
     wl_display_dispatch_pending(dpy);
     wl_display_flush(dpy);
-    return 0;
 }
 
 int idle_init(void) {
@@ -70,11 +71,8 @@ int idle_init(void) {
     struct ext_idle_notification_v1 *n = ext_idle_notifier_v1_get_idle_notification(notifier, sec * 1000, seat);
     ext_idle_notification_v1_add_listener(n, &idle_l, NULL);
     wl_display_flush(dpy);
-    sd_event_source *s;
-    sd_event_add_io(ev, &s, wl_display_get_fd(dpy), EPOLLIN, on_wl, NULL);
-    sd_event_source_set_prepare(s, on_prepare);
-    sd_event_source_set_floating(s, true);
-    sd_event_source_unref(s);
+    wl_io = loop_io(wl_display_get_fd(dpy), L_IN, on_wl, NULL);
+    wl_pre = loop_prepare(on_prepare, NULL);
     st.have |= H_IDLE;
     say("idle: after %ld s", sec);
     return 0;

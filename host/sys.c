@@ -1,10 +1,10 @@
 #include <dirent.h>
+#include <libudev.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
-#include <systemd/sd-device.h>
 #include <unistd.h>
 
 #include "catd.h"
@@ -16,7 +16,9 @@ static int ino = -1;
 static struct {
     int wd, opens;
 } cams[16];
-static sd_event_source *cam_timer;
+static lsrc_t *cam_timer;
+static struct udev *udev;
+static struct udev_monitor *mon;
 
 static long read_long(const char *path) {
     FILE *f = fopen(path, "re");
@@ -29,10 +31,10 @@ static long read_long(const char *path) {
     return v;
 }
 
-static void backlight(sd_device *d) {
-    const char *b, *m;
-    if (sd_device_get_sysattr_value(d, "actual_brightness", &b) < 0 ||
-        sd_device_get_sysattr_value(d, "max_brightness", &m) < 0 || atol(m) <= 0)
+static void backlight(struct udev_device *d) {
+    const char *b = udev_device_get_sysattr_value(d, "actual_brightness"),
+               *m = udev_device_get_sysattr_value(d, "max_brightness");
+    if (!b || !m || atol(m) <= 0)
         return;
     long pct = (atol(b) * 100 + atol(m) / 2) / atol(m);
     if (!(st.have & H_BRIGHT) || pct != st.bright) {
@@ -44,37 +46,41 @@ static void backlight(sd_device *d) {
 
 static void cam_watch(const char *node);
 
-static int on_udev(sd_device_monitor *m, sd_device *d, void *u) {
-    const char *sub, *node;
-    sd_device_action_t a;
-    if (sd_device_get_subsystem(d, &sub) < 0 || sd_device_get_action(d, &a) < 0)
-        return 0;
-    if (!strcmp(sub, "backlight") && a == SD_DEVICE_CHANGE) {
-        sd_device_set_sysattr_value(d, "actual_brightness", NULL);
-        backlight(d);
-    } else if (!strcmp(sub, "video4linux") && a == SD_DEVICE_ADD && sd_device_get_devname(d, &node) >= 0)
-        cam_watch(node);
-    return 0;
+// monitor devices are fresh objects, so sysattrs read here are never stale
+static void on_udev(lsrc_t *s, int fd, int events, void *u) {
+    struct udev_device *d;
+    while ((d = udev_monitor_receive_device(mon))) {
+        const char *sub = udev_device_get_subsystem(d), *a = udev_device_get_action(d),
+                   *node = udev_device_get_devnode(d);
+        if (sub && a && !strcmp(sub, "backlight") && !strcmp(a, "change"))
+            backlight(d);
+        else if (sub && a && node && !strcmp(sub, "video4linux") && !strcmp(a, "add"))
+            cam_watch(node);
+        udev_device_unref(d);
+    }
 }
 
 static int backlight_init(void) {
-    sd_device_enumerator *e;
-    int r = sd_device_enumerator_new(&e);
-    if (r < 0)
-        return r;
-    sd_device_enumerator_add_match_subsystem(e, "backlight", true);
-    sd_device *d = sd_device_enumerator_get_device_first(e);
-    if (d)
+    struct udev_enumerate *e = udev_enumerate_new(udev);
+    if (!e)
+        return -ENOMEM;
+    udev_enumerate_add_match_subsystem(e, "backlight");
+    udev_enumerate_scan_devices(e);
+    struct udev_list_entry *first = udev_enumerate_get_list_entry(e);
+    struct udev_device *d = first ? udev_device_new_from_syspath(udev, udev_list_entry_get_name(first)) : NULL;
+    if (d) {
         backlight(d);
-    sd_device_enumerator_unref(e);
+        udev_device_unref(d);
+    }
+    udev_enumerate_unref(e);
     return d ? 0 : -ENODEV;
 }
 
-static int on_temp(sd_event_source *s, uint64_t usec, void *u) {
-    sd_event_source_set_time(s, usec + 1000000);
+static void on_temp(lsrc_t *s, void *u) {
+    loop_timer_set(s, loop_now() + 1000000);
     long t = read_long(temp_path);
     if (t < 0)
-        return 0;
+        return;
     t = (t + 500) / 1000;
     t = t < 0 ? 0 : t > 255 ? 255 : t;
     if (!(st.have & H_TEMP) || t != st.temp) {
@@ -82,7 +88,6 @@ static int on_temp(sd_event_source *s, uint64_t usec, void *u) {
         st.have |= H_TEMP;
         st_dirty(false);
     }
-    return 0;
 }
 
 static int temp_init(void) {
@@ -105,13 +110,7 @@ static int temp_init(void) {
     closedir(d);
     if (!temp_path[0])
         return -ENODEV;
-    uint64_t t;
-    sd_event_now(ev, CLOCK_MONOTONIC, &t);
-    sd_event_source *s;
-    sd_event_add_time(ev, &s, CLOCK_MONOTONIC, t, 100000, on_temp, NULL);
-    sd_event_source_set_enabled(s, SD_EVENT_ON);
-    sd_event_source_set_floating(s, true);
-    sd_event_source_unref(s);
+    loop_timer(loop_now(), on_temp, NULL);
     return 0;
 }
 
@@ -131,12 +130,9 @@ static void cam_set(uint8_t on) {
     }
 }
 
-static int on_cam_timer(sd_event_source *s, uint64_t u, void *x) {
-    cam_set(cam_open());
-    return 0;
-}
+static void on_cam_timer(lsrc_t *s, void *u) { cam_set(cam_open()); }
 
-static int on_ino(sd_event_source *s, int fd, uint32_t re, void *u) {
+static void on_ino(lsrc_t *s, int fd, int re, void *u) {
     char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
     ssize_t n = read(fd, buf, sizeof buf);
     for (char *p = buf; n > 0 && p < buf + n;) {
@@ -154,13 +150,8 @@ static int on_ino(sd_event_source *s, int fd, uint32_t re, void *u) {
     }
     if (!cam_open())
         cam_set(0);
-    else if (!st.cam) {
-        uint64_t t;
-        sd_event_now(ev, CLOCK_MONOTONIC, &t);
-        sd_event_source_set_time(cam_timer, t + CAM_DEBOUNCE);
-        sd_event_source_set_enabled(cam_timer, SD_EVENT_ONESHOT);
-    }
-    return 0;
+    else if (!st.cam)
+        loop_timer_set(cam_timer, loop_now() + CAM_DEBOUNCE);
 }
 
 static void cam_watch(const char *node) {
@@ -181,9 +172,8 @@ static int cam_init(void) {
     ino = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (ino < 0)
         return -errno;
-    sd_event_add_io(ev, NULL, ino, EPOLLIN, on_ino, NULL);
-    sd_event_add_time(ev, &cam_timer, CLOCK_MONOTONIC, 0, 10000, on_cam_timer, NULL);
-    sd_event_source_set_enabled(cam_timer, SD_EVENT_OFF);
+    loop_io(ino, L_IN, on_ino, NULL);
+    cam_timer = loop_timer(L_NEVER, on_cam_timer, NULL);
     DIR *d = opendir("/dev");
     struct dirent *de;
     char p[300];
@@ -200,13 +190,13 @@ static int cam_init(void) {
 
 int sys_init(void) {
     int r;
-    sd_device_monitor *m;
-    if ((r = sd_device_monitor_new(&m)) < 0)
+    if (!(udev = udev_new()) || !(mon = udev_monitor_new_from_netlink(udev, "udev")))
+        return -ENOMEM;
+    udev_monitor_filter_add_match_subsystem_devtype(mon, "backlight", NULL);
+    udev_monitor_filter_add_match_subsystem_devtype(mon, "video4linux", NULL);
+    if ((r = udev_monitor_enable_receiving(mon)) < 0)
         return r;
-    sd_device_monitor_filter_add_match_subsystem_devtype(m, "backlight", NULL);
-    sd_device_monitor_filter_add_match_subsystem_devtype(m, "video4linux", NULL);
-    sd_device_monitor_attach_event(m, ev);
-    sd_device_monitor_start(m, on_udev, NULL);
+    loop_io(udev_monitor_get_fd(mon), L_IN, on_udev, NULL);
     if ((r = backlight_init()) < 0)
         say("brightness: disabled (%s)", strerror(-r));
     if ((r = temp_init()) < 0)

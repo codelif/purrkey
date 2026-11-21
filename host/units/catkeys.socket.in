@@ -2,7 +2,7 @@
 Description=cat keypress counter socket
 
 [Socket]
-ListenSequentialPacket=/run/catkeys.sock
+ListenStream=/run/catkeys.sock
 SocketUser=root
 SocketGroup=@GROUP@
 SocketMode=0660

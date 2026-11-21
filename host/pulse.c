@@ -2,8 +2,11 @@
 #include <errno.h>
 #include <math.h>
 #include <pulse/pulseaudio.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/time.h>
+#include <time.h>
 
 #include "catd.h"
 
@@ -12,19 +15,19 @@
 #define RTCLOCK_BIT (1L << 30)
 
 struct pa_io_event {
-    sd_event_source *s;
+    lsrc_t *s;
     pa_io_event_cb_t cb;
     pa_io_event_destroy_cb_t destroy;
     void *u;
 };
 struct pa_time_event {
-    sd_event_source *s;
+    lsrc_t *s;
     pa_time_event_cb_t cb;
     pa_time_event_destroy_cb_t destroy;
     void *u;
 };
 struct pa_defer_event {
-    sd_event_source *s;
+    lsrc_t *s;
     pa_defer_event_cb_t cb;
     pa_defer_event_destroy_cb_t destroy;
     void *u;
@@ -32,97 +35,90 @@ struct pa_defer_event {
 
 static pa_mainloop_api api;
 
-static uint32_t to_epoll(pa_io_event_flags_t f) {
-    return (f & PA_IO_EVENT_INPUT ? EPOLLIN : 0) | (f & PA_IO_EVENT_OUTPUT ? EPOLLOUT : 0);
+static int to_loop(pa_io_event_flags_t f) {
+    return (f & PA_IO_EVENT_INPUT ? L_IN : 0) | (f & PA_IO_EVENT_OUTPUT ? L_OUT : 0);
 }
 
-static int io_cb(sd_event_source *s, int fd, uint32_t re, void *u) {
+static void io_cb(lsrc_t *s, int fd, int re, void *u) {
     pa_io_event *e = u;
-    pa_io_event_flags_t f = (re & EPOLLIN ? PA_IO_EVENT_INPUT : 0) | (re & EPOLLOUT ? PA_IO_EVENT_OUTPUT : 0) |
-                            (re & EPOLLHUP ? PA_IO_EVENT_HANGUP : 0) | (re & EPOLLERR ? PA_IO_EVENT_ERROR : 0);
+    pa_io_event_flags_t f = (re & L_IN ? PA_IO_EVENT_INPUT : 0) | (re & L_OUT ? PA_IO_EVENT_OUTPUT : 0) |
+                            (re & L_HUP ? PA_IO_EVENT_HANGUP : 0) | (re & L_ERR ? PA_IO_EVENT_ERROR : 0);
     e->cb(&api, e, fd, f, e->u);
-    return 0;
 }
 
 static pa_io_event *io_new(pa_mainloop_api *a, int fd, pa_io_event_flags_t f, pa_io_event_cb_t cb, void *u) {
     pa_io_event *e = calloc(1, sizeof *e);
     e->cb = cb, e->u = u;
-    sd_event_add_io(ev, &e->s, fd, to_epoll(f), io_cb, e);
+    e->s = loop_io(fd, to_loop(f), io_cb, e);
     return e;
 }
-static void io_enable(pa_io_event *e, pa_io_event_flags_t f) {
-    sd_event_source_set_io_events(e->s, to_epoll(f));
-}
+static void io_enable(pa_io_event *e, pa_io_event_flags_t f) { loop_io_set(e->s, to_loop(f)); }
 static void io_free(pa_io_event *e) {
-    sd_event_source_disable_unref(e->s);
+    loop_free(e->s);
     if (e->destroy)
         e->destroy(&api, e, e->u);
     free(e);
 }
 static void io_destroy(pa_io_event *e, pa_io_event_destroy_cb_t cb) { e->destroy = cb; }
 
-static void tv_to(const struct timeval *tv, clockid_t *c, uint64_t *us) {
+// pulse hands out wall clock times unless the rtclock bit marks them monotonic
+static uint64_t tv_to(const struct timeval *tv) {
     long usec = tv->tv_usec;
-    *c = CLOCK_REALTIME;
-    if (usec & RTCLOCK_BIT) {
-        *c = CLOCK_MONOTONIC;
-        usec &= ~RTCLOCK_BIT;
-    }
-    *us = (uint64_t)tv->tv_sec * 1000000 + usec;
+    bool mono = usec & RTCLOCK_BIT;
+    usec &= ~RTCLOCK_BIT;
+    uint64_t us = (uint64_t)tv->tv_sec * 1000000 + usec;
+    if (mono)
+        return us;
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    int64_t rt = (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+    int64_t at = (int64_t)loop_now() + ((int64_t)us - rt);
+    return at < 0 ? 0 : (uint64_t)at;
 }
 
-static int time_cb(sd_event_source *s, uint64_t usec, void *u) {
+static void time_cb(lsrc_t *s, void *u) {
     pa_time_event *e = u;
-    struct timeval tv = {usec / 1000000, usec % 1000000};
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
     e->cb(&api, e, &tv, e->u);
-    return 0;
 }
 
-static void time_restart(pa_time_event *e, const struct timeval *tv) {
-    e->s = sd_event_source_disable_unref(e->s);
-    if (!tv)
-        return;
-    clockid_t c;
-    uint64_t us;
-    tv_to(tv, &c, &us);
-    sd_event_add_time(ev, &e->s, c, us, 0, time_cb, e);
-}
+static void time_restart(pa_time_event *e, const struct timeval *tv) { loop_timer_set(e->s, tv ? tv_to(tv) : L_NEVER); }
 
 static pa_time_event *time_new(pa_mainloop_api *a, const struct timeval *tv, pa_time_event_cb_t cb, void *u) {
     pa_time_event *e = calloc(1, sizeof *e);
     e->cb = cb, e->u = u;
+    e->s = loop_timer(L_NEVER, time_cb, e);
     time_restart(e, tv);
     return e;
 }
 static void time_free(pa_time_event *e) {
-    sd_event_source_disable_unref(e->s);
+    loop_free(e->s);
     if (e->destroy)
         e->destroy(&api, e, e->u);
     free(e);
 }
 static void time_destroy(pa_time_event *e, pa_time_event_destroy_cb_t cb) { e->destroy = cb; }
 
-static int defer_cb(sd_event_source *s, void *u) {
+static void defer_cb(lsrc_t *s, void *u) {
     pa_defer_event *e = u;
     e->cb(&api, e, e->u);
-    return 0;
 }
 static pa_defer_event *defer_new(pa_mainloop_api *a, pa_defer_event_cb_t cb, void *u) {
     pa_defer_event *e = calloc(1, sizeof *e);
     e->cb = cb, e->u = u;
-    sd_event_add_defer(ev, &e->s, defer_cb, e);
-    sd_event_source_set_enabled(e->s, SD_EVENT_ON);
+    e->s = loop_defer(defer_cb, e);
     return e;
 }
-static void defer_enable(pa_defer_event *e, int b) { sd_event_source_set_enabled(e->s, b ? SD_EVENT_ON : SD_EVENT_OFF); }
+static void defer_enable(pa_defer_event *e, int b) { loop_defer_set(e->s, b); }
 static void defer_free(pa_defer_event *e) {
-    sd_event_source_disable_unref(e->s);
+    loop_free(e->s);
     if (e->destroy)
         e->destroy(&api, e, e->u);
     free(e);
 }
 static void defer_destroy(pa_defer_event *e, pa_defer_event_destroy_cb_t cb) { e->destroy = cb; }
-static void quit(pa_mainloop_api *a, int r) { sd_event_exit(ev, r); }
+static void quit(pa_mainloop_api *a, int r) { loop_exit(r); }
 
 static pa_context *ctx;
 static pa_stream *cap;
@@ -138,10 +134,7 @@ static float level_db = -90;
 
 static void connect_ctx(void);
 
-static int on_retry(sd_event_source *s, uint64_t u, void *x) {
-    connect_ctx();
-    return 0;
-}
+static void on_retry(lsrc_t *s, void *u) { connect_ctx(); }
 
 static void got_sink(pa_context *c, const pa_sink_info *i, int eol, void *u) {
     if (eol || !i)
@@ -291,7 +284,7 @@ static void on_state(pa_context *c, void *u) {
         st.have &= ~(H_VOLUME | H_MIC);
         st.level = 0;
         st_dirty(false);
-        sd_event_add_time_relative(ev, NULL, CLOCK_MONOTONIC, 2000000, 0, on_retry, NULL);
+        loop_once(2000000, on_retry, NULL);
         break;
     default:
         break;

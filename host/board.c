@@ -4,9 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/un.h>
-#include <systemd/sd-device.h>
-#include <termios.h>
 #include <unistd.h>
 
 #include "catd.h"
@@ -14,18 +13,64 @@
 #define C_STATE 0xF0
 #define MAXCLI 8
 
-static int fd = -1;
-static sd_event_source *io;
-static uint8_t rx[2 * PROTO_MAX];
-static size_t rx_n;
-static bool rx_drop;
-static int cli[MAXCLI];
-static sd_event_source *cli_io[MAXCLI];
+// cobs frames end in a zero byte, same framing on the serial link and the control socket
+typedef struct {
+    uint8_t b[2 * PROTO_MAX + 8];
+    size_t n;
+    bool drop;
+} defr_t;
 
-static void board_close(void) {
+// eats input until one whole frame is decoded into out, returns its size or -1 once input runs dry
+static long defr(defr_t *d, const uint8_t **in, size_t *n, uint8_t *out) {
+    while (*n) {
+        uint8_t c = *(*in)++;
+        (*n)--;
+        if (c) {
+            if (d->n < sizeof d->b)
+                d->b[d->n++] = c;
+            else
+                d->drop = true;
+            continue;
+        }
+        long m = d->drop ? -1 : cobs_decode(d->b, d->n, out);
+        d->n = 0;
+        d->drop = false;
+        if (m > 0)
+            return m;
+    }
+    return -1;
+}
+
+static size_t frame(uint8_t type, const void *p, size_t n, uint8_t *enc) {
+    uint8_t raw[PROTO_MAX + 1 + sizeof(cat_state_t)];
+    if (n > sizeof raw - 1)
+        n = sizeof raw - 1;
+    raw[0] = type;
+    if (n)
+        memcpy(raw + 1, p, n);
+    size_t m = cobs_encode(raw, n + 1, enc);
+    enc[m++] = 0;
+    return m;
+}
+
+#define ENC_MAX (PROTO_MAX + sizeof(cat_state_t) + 8)
+
+static void nonblock(int f) {
+    fcntl(f, F_SETFL, fcntl(f, F_GETFL) | O_NONBLOCK);
+    fcntl(f, F_SETFD, FD_CLOEXEC);
+}
+
+static int fd = -1;
+static lsrc_t *io;
+static defr_t rx;
+
+bool board_attached(void) { return fd >= 0; }
+
+void board_detach(void) {
     if (fd < 0)
         return;
-    io = sd_event_source_disable_unref(io);
+    loop_free(io);
+    io = NULL;
     close(fd);
     fd = -1;
     say("board: disconnected");
@@ -34,13 +79,10 @@ static void board_close(void) {
 void board_send(uint8_t type, const void *p, size_t n) {
     if (fd < 0 || n > PROTO_MAX)
         return;
-    uint8_t raw[PROTO_MAX + 1], enc[PROTO_MAX + 4];
-    raw[0] = type;
-    memcpy(raw + 1, p, n);
-    size_t m = cobs_encode(raw, n + 1, enc);
-    enc[m++] = 0;
+    uint8_t enc[ENC_MAX];
+    size_t m = frame(type, p, n, enc);
     if (write(fd, enc, m) < 0 && errno != EAGAIN)
-        board_close();
+        board_detach();
 }
 
 static void packet(const uint8_t *p, size_t n) {
@@ -57,160 +99,151 @@ static void packet(const uint8_t *p, size_t n) {
     ctl_broadcast(p, n);
 }
 
-static int on_read(sd_event_source *s, int f, uint32_t revents, void *u) {
-    uint8_t buf[256];
-    ssize_t n = read(fd, buf, sizeof buf);
+static void on_read(lsrc_t *s, int f, int events, void *u) {
+    uint8_t buf[256], out[sizeof rx.b];
+    ssize_t n = read(f, buf, sizeof buf);
     if (n <= 0) {
         if (n < 0 && errno == EAGAIN)
-            return 0;
-        board_close();
-        return 0;
+            return;
+        board_detach();
+        return;
     }
-    for (ssize_t i = 0; i < n; i++) {
-        if (buf[i]) {
-            if (rx_n < sizeof rx)
-                rx[rx_n++] = buf[i];
-            else
-                rx_drop = true;
-            continue;
-        }
-        uint8_t out[sizeof rx];
-        long m = rx_drop ? -1 : cobs_decode(rx, rx_n, out);
-        if (m > 0)
-            packet(out, m);
-        rx_n = 0;
-        rx_drop = false;
-    }
-    return 0;
+    const uint8_t *in = buf;
+    size_t left = n;
+    long m;
+    while ((m = defr(&rx, &in, &left, out)) > 0)
+        packet(out, m);
 }
 
-static void board_open(void) {
-    if (fd >= 0)
+void board_attach(int f) {
+    if (fd >= 0) {
+        close(f);
         return;
-    int f = open(BOARD_PATH, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
-    if (f < 0)
-        return;
-    struct termios t;
-    if (tcgetattr(f, &t) == 0) {
-        cfmakeraw(&t);
-        cfsetspeed(&t, B115200);
-        tcsetattr(f, TCSANOW, &t);
     }
-    tcflush(f, TCIOFLUSH);
+    nonblock(f);
     fd = f;
-    rx_n = 0;
-    rx_drop = false;
-    sd_event_add_io(ev, &io, fd, EPOLLIN, on_read, NULL);
+    rx.n = 0;
+    rx.drop = false;
+    io = loop_io(fd, L_IN, on_read, NULL);
     say("board: connected");
     board_send(P_HELLO, NULL, 0);
     st_dirty(true);
 }
 
-static int on_udev(sd_device_monitor *m, sd_device *d, void *u) {
-    sd_device_action_t a;
-    if (sd_device_get_action(d, &a) < 0)
-        return 0;
-    if (a == SD_DEVICE_ADD)
-        board_open();
-    else if (a == SD_DEVICE_REMOVE && fd >= 0 && access(BOARD_PATH, F_OK) < 0)
-        board_close();
-    return 0;
-}
-
-int board_init(void) {
-    sd_device_monitor *m;
-    int r = sd_device_monitor_new(&m);
-    if (r < 0)
-        return r;
-    sd_device_monitor_filter_add_match_subsystem_devtype(m, "tty", NULL);
-    sd_device_monitor_attach_event(m, ev);
-    if ((r = sd_device_monitor_start(m, on_udev, NULL)) < 0)
-        return r;
-    board_open();
-    if (fd < 0)
-        say("board: not connected, waiting");
-    return 0;
-}
-
-static const char *ctl_path(void) {
-    static char p[100];
-    const char *rt = getenv("XDG_RUNTIME_DIR");
-    snprintf(p, sizeof p, "%s/catd.sock", rt ? rt : "/tmp");
-    return p;
-}
+static struct {
+    int fd;
+    lsrc_t *io;
+    defr_t rx;
+} cli[MAXCLI];
 
 static void cli_drop(int i) {
-    cli_io[i] = sd_event_source_disable_unref(cli_io[i]);
-    close(cli[i]);
-    cli[i] = -1;
+    loop_free(cli[i].io);
+    close(cli[i].fd);
+    cli[i].fd = -1;
+}
+
+// partial writes would wreck the framing for that client, so it gets dropped instead
+static void cli_send(int i, const uint8_t *p, size_t n) {
+    uint8_t enc[ENC_MAX];
+    size_t m = frame(p[0], p + 1, n - 1, enc);
+    ssize_t r = send(cli[i].fd, enc, m, MSG_DONTWAIT | MSG_NOSIGNAL);
+    if (r < 0 ? errno != EAGAIN : (size_t)r != m)
+        cli_drop(i);
 }
 
 void ctl_broadcast(const uint8_t *p, size_t n) {
     for (int i = 0; i < MAXCLI; i++)
-        if (cli[i] >= 0 && send(cli[i], p, n, MSG_DONTWAIT | MSG_NOSIGNAL) < 0 && errno != EAGAIN)
-            cli_drop(i);
+        if (cli[i].fd >= 0)
+            cli_send(i, p, n);
 }
 
-static int on_cli(sd_event_source *s, int f, uint32_t revents, void *u) {
+static void on_cli(lsrc_t *s, int f, int events, void *u) {
     int i = (int)(intptr_t)u;
-    uint8_t p[PROTO_MAX + 1];
-    ssize_t n = recv(f, p, sizeof p, MSG_DONTWAIT);
+    uint8_t buf[256], p[sizeof rx.b];
+    ssize_t n = recv(f, buf, sizeof buf, MSG_DONTWAIT);
     if (n <= 0) {
         if (n < 0 && errno == EAGAIN)
-            return 0;
+            return;
         cli_drop(i);
-        return 0;
+        return;
     }
-    if (p[0] == C_STATE) {
-        uint8_t r[1 + sizeof st] = {C_STATE};
-        memcpy(r + 1, &st, sizeof st);
-        send(f, r, sizeof r, MSG_DONTWAIT | MSG_NOSIGNAL);
-    } else if (p[0] >= P_HELLO && p[0] < P_LOG)
-        board_send(p[0], p + 1, n - 1);
-    return 0;
+    const uint8_t *in = buf;
+    size_t left = n;
+    long m;
+    while (cli[i].fd >= 0 && (m = defr(&cli[i].rx, &in, &left, p)) > 0) {
+        if (p[0] == C_STATE) {
+            uint8_t r[1 + sizeof st] = {C_STATE};
+            memcpy(r + 1, &st, sizeof st);
+            cli_send(i, r, sizeof r);
+        } else if (p[0] >= P_HELLO && p[0] < P_LOG)
+            board_send(p[0], p + 1, m - 1);
+    }
 }
 
-static int on_accept(sd_event_source *s, int lf, uint32_t revents, void *u) {
-    int c = accept4(lf, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+static void on_accept(lsrc_t *s, int lf, int events, void *u) {
+    int c = accept(lf, NULL, NULL);
     if (c < 0)
-        return 0;
+        return;
+    nonblock(c);
     for (int i = 0; i < MAXCLI; i++)
-        if (cli[i] < 0) {
-            cli[i] = c;
-            sd_event_add_io(ev, &cli_io[i], c, EPOLLIN, on_cli, (void *)(intptr_t)i);
-            return 0;
+        if (cli[i].fd < 0) {
+            cli[i].fd = c;
+            cli[i].rx.n = 0;
+            cli[i].rx.drop = false;
+            cli[i].io = loop_io(c, L_IN, on_cli, (void *)(intptr_t)i);
+            return;
         }
     close(c);
-    return 0;
 }
 
 int ctl_init(void) {
     for (int i = 0; i < MAXCLI; i++)
-        cli[i] = -1;
-    int s = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+        cli[i].fd = -1;
+    int s = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (s < 0)
+        return -errno;
+    nonblock(s);
     struct sockaddr_un a = {.sun_family = AF_UNIX};
-    snprintf(a.sun_path, sizeof a.sun_path, "%s", ctl_path());
+    snprintf(a.sun_path, sizeof a.sun_path, "%s", run_path("catd.sock"));
     unlink(a.sun_path);
     if (bind(s, (void *)&a, sizeof a) < 0 || listen(s, 4) < 0) {
         int e = errno;
         close(s);
         return -e;
     }
-    return sd_event_add_io(ev, NULL, s, EPOLLIN, on_accept, NULL);
+    return loop_io(s, L_IN, on_accept, NULL) ? 0 : -ENOMEM;
 }
 
 static int cli_fd = -1;
+static defr_t crx;
+static uint8_t cin[256];
+static const uint8_t *cin_p;
+static size_t cin_n;
 
 static void csend(uint8_t type, const void *p, size_t n) {
-    uint8_t b[PROTO_MAX + 1] = {type};
-    memcpy(b + 1, p, n);
-    send(cli_fd, b, n + 1, MSG_NOSIGNAL);
+    uint8_t enc[ENC_MAX];
+    size_t m = frame(type, p, n, enc);
+    send(cli_fd, enc, m, MSG_NOSIGNAL);
 }
 
 static ssize_t crecv(uint8_t *b, size_t n, int ms) {
     struct timeval tv = {ms / 1000, ms % 1000 * 1000};
     setsockopt(cli_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-    return recv(cli_fd, b, n, 0);
+    uint8_t out[sizeof crx.b];
+    for (;;) {
+        long m = defr(&crx, &cin_p, &cin_n, out);
+        if (m > 0) {
+            if ((size_t)m > n)
+                continue;
+            memcpy(b, out, m);
+            return m;
+        }
+        ssize_t r = recv(cli_fd, cin, sizeof cin, 0);
+        if (r <= 0)
+            return -1;
+        cin_p = cin;
+        cin_n = r;
+    }
 }
 
 static int tunes(cat_tune_t *t) {
@@ -246,9 +279,9 @@ int usage(void) {
 
 int client_main(int argc, char **argv) {
     const char *cmd = argv[0];
-    cli_fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    cli_fd = socket(AF_UNIX, SOCK_STREAM, 0);
     struct sockaddr_un a = {.sun_family = AF_UNIX};
-    snprintf(a.sun_path, sizeof a.sun_path, "%s", ctl_path());
+    snprintf(a.sun_path, sizeof a.sun_path, "%s", run_path("catd.sock"));
     if (strcmp(cmd, "tune") && strcmp(cmd, "save") && strcmp(cmd, "reset") && strcmp(cmd, "state") && strcmp(cmd, "theme") &&
         strcmp(cmd, "log"))
         return usage();

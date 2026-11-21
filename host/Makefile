@@ -1,21 +1,28 @@
 CC ?= cc
 CFLAGS ?= -O2 -g
-CFLAGS += -D_GNU_SOURCE -std=gnu17 -Wall -Wextra -Wno-unused-parameter
-PKGS = libsystemd libpulse aubio wayland-client
+CFLAGS += -std=gnu17 -Wall -Wextra -Wno-unused-parameter
+
+ifeq ($(shell uname),Darwin)
+include mac.mk
+else
+
+CFLAGS += -D_GNU_SOURCE
+PKGS = libsystemd libudev libpulse aubio wayland-client
 PROTO = /usr/share/wayland-protocols/staging/ext-idle-notify/ext-idle-notify-v1.xml
 
-SRC = catd.c board.c pulse.c bus.c hypr.c sys.c idle.c keys.c idle-proto.c
+SRC = catd.c board.c board_linux.c loop.c loop_linux.c pulse.c bus.c hypr.c sys.c idle.c keys.c idle-proto.c
 OBJ = $(SRC:.c=.o)
+HDR = catd.h loop.h loop_int.h ../proto.h idle-proto.h
 
 all: catd catkeys units/catkeys.socket
 
 catd: $(OBJ)
 	$(CC) -o $@ $(OBJ) $(shell pkg-config --libs $(PKGS)) -lm
 
-catkeys: catkeys.c
-	$(CC) $(CFLAGS) -o $@ $< $(shell pkg-config --cflags --libs libsystemd)
+catkeys: catkeys.c loop.c loop_linux.c loop.h loop_int.h
+	$(CC) $(CFLAGS) -o $@ catkeys.c loop.c loop_linux.c $(shell pkg-config --cflags --libs libsystemd)
 
-%.o: %.c catd.h ../proto.h idle-proto.h
+%.o: %.c $(HDR)
 	$(CC) $(CFLAGS) $(shell pkg-config --cflags $(PKGS)) -c -o $@ $<
 
 idle-proto.h: $(PROTO)
@@ -42,3 +49,5 @@ clean:
 	rm -f catd catkeys *.o idle-proto.[ch] units/catkeys.socket
 
 .PHONY: all clean install install-keys
+
+endif
