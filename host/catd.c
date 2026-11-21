@@ -98,13 +98,7 @@ int main(int argc, char **argv) {
     } parts[] = {
         {"board", board_init},
         {"control", ctl_init},
-#ifdef __APPLE__
-        {"audio", audio_init},
-        {"music", music_init},
-        {"desktop", desk_init},
-        {"power", power_init},
-        {"camera", cam_init},
-#else
+#ifndef __APPLE__
         {"pulse", pulse_init},
         {"dbus", bus_init},
         {"hyprland", hypr_init},
