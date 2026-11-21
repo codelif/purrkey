@@ -11,6 +11,7 @@
 void lcd_init(void);
 void lcd_backlight(uint8_t percent);
 void lcd_push(const uint16_t *fb);
+void lcd_flip(bool on);
 void lcd_wait(void);
 uint64_t lcd_read_raw(uint8_t c, int nbits);
 int lcd_scanline(void);

@@ -32,6 +32,7 @@ int main(void) {
         held = down;
 
         link_poll();
+        lcd_flip((link_state.have & H_FLIP) && link_state.flip);
         anim_step();
     }
 }

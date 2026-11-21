@@ -21,6 +21,7 @@ void board_send(uint8_t type, const void *p, size_t n);
 void ctl_broadcast(const uint8_t *p, size_t n);
 int ctl_init(void);
 int client_main(int argc, char **argv);
+int usage(void);
 
 int pulse_init(void);
 void pulse_capture(bool on);

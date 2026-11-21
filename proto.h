@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PROTO_VERSION 2
+#define PROTO_VERSION 3
 
 #define THEME_NAMES "mocha", "latte", "ginger", "midnight", "frappe", "siamese"
 #define THEME_COUNT 6
@@ -35,6 +35,7 @@ enum {
     H_MIC = 1 << 10,
     H_CAM = 1 << 11,
     H_POWER = 1 << 12,
+    H_FLIP = 1 << 13,
 };
 
 typedef struct __attribute__((packed)) {
@@ -45,7 +46,7 @@ typedef struct __attribute__((packed)) {
     uint16_t cur_x, cur_y;
     uint16_t notes;
     uint8_t notes_open, battery, charging, temp, idle, suspend, mic, cam;
-    uint8_t power;
+    uint8_t power, flip;
 } cat_state_t;
 
 enum { PW_UNKNOWN, PW_SAVER, PW_BALANCED, PW_PERFORMANCE };

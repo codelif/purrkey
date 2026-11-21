@@ -45,7 +45,7 @@ static const uint8_t init_seq[] = {
 };
 
 static int dma_ch;
-static bool dma_busy;
+static bool dma_busy, flipped;
 static uint scan_off;
 static volatile bool scan_hit;
 static volatile uint64_t scan_hit_us;
@@ -337,7 +337,17 @@ void lcd_push(const uint16_t *fb) {
     send8(&ramwr, 1);
     ctl(0, 1);
 
+    // reading the frame backwards is a 180 turn, the panel still fills top down so scanline sync holds
+    dma_channel_config cfg = dma_get_channel_config(dma_ch);
+    if (flipped)
+        cfg.ctrl |= DMA_CH0_CTRL_TRIG_INCR_READ_REV_BITS;
+    else
+        cfg.ctrl &= ~DMA_CH0_CTRL_TRIG_INCR_READ_REV_BITS;
+    dma_channel_set_config(dma_ch, &cfg, false);
+
     pio_sm_set_enabled(pio, SM_TX16, true);
-    dma_channel_transfer_from_buffer_now(dma_ch, fb, NAT_W * NAT_H);
+    dma_channel_transfer_from_buffer_now(dma_ch, flipped ? fb + NAT_W * NAT_H - 1 : fb, NAT_W * NAT_H);
     dma_busy = true;
 }
+
+void lcd_flip(bool on) { flipped = on; }

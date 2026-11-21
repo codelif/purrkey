@@ -232,8 +232,8 @@ static int tunes(cat_tune_t *t) {
 
 static void print_tune(const cat_tune_t *t) { printf("%-14.20s %8g   [%g .. %g]\n", t->name, t->value, t->min, t->max); }
 
-static int usage(void) {
-    fputs("usage: catd [-v|run]           run the daemon\n"
+int usage(void) {
+    fputs("usage: catd [run] [-v] [-f]     run the daemon, -f/--flip shows the cat upside down\n"
           "       catd tune               list tunables\n"
           "       catd tune NAME VALUE    set a tunable live\n"
           "       catd save | reset       save tunables to flash, or reset to defaults\n"
@@ -326,10 +326,10 @@ int client_main(int argc, char **argv) {
         memcpy(&s, b + 1, sizeof s);
         printf("have %03x\nvolume %u muted %u\nbright %u\nplaying %u level %u beats %u beat_ms %u\nkeys %u\n"
                "workspace %d\ncursor %u %u\nnotes %u open %u\nbattery %u charging %u\ntemp %u\n"
-               "idle %u suspend %u\nmic %u cam %u\npower %u\n",
+               "idle %u suspend %u\nmic %u cam %u\npower %u\nflip %u\n",
                s.have, s.volume, s.muted, s.bright, s.playing, s.level, s.beats, s.beat_ms, s.keys, s.workspace,
                s.cur_x, s.cur_y, s.notes, s.notes_open, s.battery, s.charging, s.temp, s.idle, s.suspend, s.mic,
-               s.cam, s.power);
+               s.cam, s.power, s.flip);
     } else if (!strcmp(cmd, "log")) {
         while ((n = crecv(b, sizeof b, 0)) > 0)
             if (b[0] == P_LOG)

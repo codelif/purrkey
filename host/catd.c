@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <fcntl.h>
+#include <getopt.h>
 #include <stdlib.h>
 #include <sys/file.h>
 
@@ -65,9 +66,21 @@ static bool lock(void) {
 }
 
 int main(int argc, char **argv) {
-    if (argc > 1 && strcmp(argv[1], "-v") && strcmp(argv[1], "run"))
+    if (argc > 1 && argv[1][0] != '-' && strcmp(argv[1], "run"))
         return client_main(argc - 1, argv + 1);
-    verbose = argc > 1 && !strcmp(argv[1], "-v");
+    static const struct option longs[] = {{"flip", no_argument, NULL, 'f'}, {0}};
+    optind = argc > 1 && !strcmp(argv[1], "run") ? 2 : 1;
+    for (int c; (c = getopt_long(argc, argv, "vf", longs, NULL)) != -1;) {
+        if (c == 'v')
+            verbose = true;
+        else if (c == 'f')
+            st.flip = 1;
+        else
+            return usage();
+    }
+    if (optind < argc)
+        return usage();
+    st.have |= H_FLIP;
     if (!lock())
         return fprintf(stderr, "catd: already running\n"), 1;
     setvbuf(stderr, NULL, _IOLBF, 0);
