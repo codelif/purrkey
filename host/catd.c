@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <unistd.h>
 
 cat_state_t st;
 bool verbose;
@@ -27,7 +28,9 @@ const char *run_path(const char *name) {
     static char p[4][256];
     static int k;
 #ifdef __APPLE__
-    const char *rt = getenv("TMPDIR");
+    // launchd agents don't always get TMPDIR, confstr gives the same per-user dir regardless
+    static char tmp[200];
+    const char *rt = confstr(_CS_DARWIN_USER_TEMP_DIR, tmp, sizeof tmp) ? tmp : NULL;
 #else
     const char *rt = getenv("XDG_RUNTIME_DIR");
 #endif
@@ -98,7 +101,13 @@ int main(int argc, char **argv) {
     } parts[] = {
         {"board", board_init},
         {"control", ctl_init},
-#ifndef __APPLE__
+#ifdef __APPLE__
+        {"audio", audio_init},
+        {"music", music_init},
+        {"desktop", desk_init},
+        {"power", power_init},
+        {"camera", cam_init},
+#else
         {"pulse", pulse_init},
         {"dbus", bus_init},
         {"hyprland", hypr_init},
