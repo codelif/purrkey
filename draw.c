@@ -2,28 +2,8 @@
 
 #include "cat.h"
 #include "render.h"
+#include "theme.h"
 
-#define RGB(h) (uint16_t)((((h) >> 19 & 0x1F) << 11) | (((h) >> 10 & 0x3F) << 5) | ((h) >> 3 & 0x1F))
-
-#define C_BASE RGB(0x1e1e2e)
-#define C_MANTLE RGB(0x181825)
-#define C_CRUST RGB(0x11111b)
-#define C_SURF0 RGB(0x313244)
-#define C_SURF1 RGB(0x45475a)
-#define C_LASH RGB(0x585b70)
-#define C_LINE RGB(0x7f849c)
-#define C_TOE RGB(0x9399b2)
-#define C_RIM RGB(0xa6adc8)
-#define C_FUR RGB(0xcdd6f4)
-#define C_PINK RGB(0xf5c2e7)
-#define C_MAUVE RGB(0xcba6f7)
-#define C_RED RGB(0xf38ba8)
-#define C_PEACH RGB(0xfab387)
-#define C_YELLOW RGB(0xf9e2af)
-#define C_GREEN RGB(0xa6e3a1)
-#define C_SKY RGB(0x89dceb)
-#define C_BLUE RGB(0x89b4fa)
-#define C_LAVENDER RGB(0xb4befe)
 
 #define PI 3.1415926f
 
@@ -74,8 +54,8 @@ static void ears(uint16_t *f, const ell_t *head) {
         }
         r_tri_init(&outer, 5);
         r_tri_init(&inner, 3);
-        r_triangle(f, &outer, head, C_FUR);
-        r_triangle(f, &inner, head, C_PINK);
+        r_triangle(f, &outer, head, pal[K_EAR]);
+        r_triangle(f, &inner, head, pal[K_INNER]);
     }
 }
 
@@ -86,15 +66,15 @@ static void eyes(uint16_t *f) {
         at(sg * 24, -4, &ex, &ey);
         ell_t eye = {ex, ey, erx, ery};
         if (lv < 0.99f) {
-            r_ellipse(f, &eye, NULL, C_GREEN, 1);
+            r_ellipse(f, &eye, NULL, pal[K_EYE], 1);
             float pw = clampf(3.4f * P->pupil_w, 1.6f, 8.5f);
             ell_t pupil = {ex + P->gaze_x * 2.8f, ey + 0.5f + P->gaze_y * 2, pw, 8 * P->sy};
-            r_ellipse(f, &pupil, &eye, C_CRUST, 1);
+            r_ellipse(f, &pupil, &eye, pal[K_PUPIL], 1);
             ell_t shine = {ex - 2.8f + P->gaze_x * 1.2f, ey - 4.5f + P->gaze_y, 2.3f, 2.3f};
-            r_ellipse(f, &shine, &eye, C_FUR, 1);
+            r_ellipse(f, &shine, &eye, pal[K_SHINE], 1);
         }
         if (lv > 0.01f)
-            r_ell_fill(f, &eye, 0.9f, NULL, ey - ery - 1 + lv * (2 * ery + 2), C_FUR, 1);
+            r_ell_fill(f, &eye, 0.9f, NULL, ey - ery - 1 + lv * (2 * ery + 2), pal[K_FUR], 1);
         if (P->happy > 0.05f) {
             poly_t arc = {.n = 9, .hw = 1.3f};
             for (int k = 0; k < 9; k++) {
@@ -102,7 +82,7 @@ static void eyes(uint16_t *f) {
                 arc.p[k][0] = ex + u * 8 * P->sx;
                 arc.p[k][1] = ey + 3 - 6 * (1 - u * u);
             }
-            r_stroke(f, &arc, C_SURF1, P->happy);
+            r_stroke(f, &arc, pal[K_ARC], P->happy);
         } else if (lv > 0.7f) {
             poly_t lash = {.n = 9, .hw = 0.8f};
             for (int k = 0; k < 9; k++) {
@@ -110,7 +90,7 @@ static void eyes(uint16_t *f) {
                 lash.p[k][0] = ex + u * 8 * P->sx;
                 lash.p[k][1] = P->yawn > 0.4f ? ey + 1 - 4 * (1 - fabsf(u)) : ey + 2 + 2.5f * (1 - u * u);
             }
-            r_stroke(f, &lash, C_LASH, (lv - 0.7f) / 0.3f);
+            r_stroke(f, &lash, pal[K_LASH], (lv - 0.7f) / 0.3f);
         }
     }
 }
@@ -122,7 +102,7 @@ static void mouth(uint16_t *f) {
     at(0, 11, &nx2, &ny2);
     tri_t nose = {{nx0, ny0, nx1, ny1, nx2, ny2}};
     r_tri_init(&nose, 1.4f);
-    r_triangle(f, &nose, NULL, C_RED);
+    r_triangle(f, &nose, NULL, pal[K_NOSE]);
 
     float m = fmaxf(P->yawn, P->pant);
     float ma = clampf(1 - m * 4, 0, 1);
@@ -134,16 +114,16 @@ static void mouth(uint16_t *f) {
                 float a = k * PI / 6;
                 at(sg * 3.2f + 3.2f * cosf(a), 12 + 3.2f * sinf(a), &arc.p[k][0], &arc.p[k][1]);
             }
-            r_stroke(f, &arc, C_LINE, ma);
+            r_stroke(f, &arc, pal[K_LINE], ma);
         }
     if (m > 0.02f) {
         float mx, my;
         at(0, 17 + 2 * m, &mx, &my);
         ell_t mo = {mx, my, 6.5f * m * P->sx, 8.5f * m * P->sy};
-        r_ellipse(f, &mo, NULL, C_MANTLE, 1);
+        r_ellipse(f, &mo, NULL, pal[K_MOUTH], 1);
         float tl = P->pant > P->yawn ? 1.6f : 1;
         ell_t tongue = {mx, my + 4.5f * m * P->sy * tl, 4.2f * fmaxf(m, 0.5f), 3.6f * fmaxf(m, 0.5f) * tl};
-        r_ellipse(f, &tongue, P->pant > P->yawn ? NULL : &mo, C_PINK, 1);
+        r_ellipse(f, &tongue, P->pant > P->yawn ? NULL : &mo, pal[K_INNER], 1);
     }
 }
 
@@ -154,7 +134,7 @@ static void whiskers(uint16_t *f) {
             float a = (k ? 0.06f : -0.16f) - P->whisker + sg * P->tilt;
             float x0, y0;
             at(sg * 30, 8 + k * 5, &x0, &y0);
-            line(f, x0, y0, x0 + sg * cosf(a) * 28, y0 + sinf(a) * 28, 0.6f, C_LINE, 1);
+            line(f, x0, y0, x0 + sg * cosf(a) * 28, y0 + sinf(a) * 28, 0.6f, pal[K_WHISK], 1);
         }
     }
 }
@@ -167,14 +147,14 @@ static void paws(uint16_t *f) {
         float pcx = P->paw_x[i] + (ux - P->paw_x[i]) * a, pcy = P->paw_y[i] + (uy - P->paw_y[i]) * a;
         if (a > 0.02f) {
             float bx = P->paw_x[i] + sg * 4, by = LCD_H + 12;
-            line(f, bx, by, pcx, pcy, 13.2f, C_RIM, 1);
-            line(f, bx, by, pcx, pcy, 12, C_FUR, 1);
+            line(f, bx, by, pcx, pcy, 13.2f, pal[K_RIM], 1);
+            line(f, bx, by, pcx, pcy, 12, pal[K_PAW], 1);
         }
         ell_t rim = {pcx, pcy, 15.2f, 12.2f}, paw = {pcx, pcy, 14, 11};
-        r_ellipse(f, &rim, NULL, C_RIM, 1);
-        r_ellipse(f, &paw, NULL, C_FUR, 1);
+        r_ellipse(f, &rim, NULL, pal[K_RIM], 1);
+        r_ellipse(f, &paw, NULL, pal[K_PAW], 1);
         for (int k = -1; k <= 1; k += 2)
-            line(f, pcx + k * 4, pcy - 8, pcx + k * 4, pcy - 3.5f, 0.55f, C_TOE, 1);
+            line(f, pcx + k * 4, pcy - 8, pcx + k * 4, pcy - 3.5f, 0.55f, pal[K_TOE], 1);
     }
 }
 
@@ -185,14 +165,14 @@ static void zee(uint16_t *f, float x, float y, float s, float alpha) {
     z.p[1][0] = x + w, z.p[1][1] = y - h;
     z.p[2][0] = x - w, z.p[2][1] = y + h;
     z.p[3][0] = x + w, z.p[3][1] = y + h;
-    r_stroke(f, &z, C_LAVENDER, alpha);
+    r_stroke(f, &z, pal[K_ZZZ], alpha);
 }
 
 static void note(uint16_t *f, float x, float y, float s, float alpha) {
     ell_t head = {x, y, 3.4f * s, 2.6f * s};
-    r_ellipse(f, &head, NULL, C_MAUVE, alpha);
-    line(f, x + 3 * s, y - 0.5f, x + 3 * s, y - 12 * s, 0.7f, C_MAUVE, alpha);
-    line(f, x + 3 * s, y - 12 * s, x + 7 * s, y - 8 * s, 0.7f, C_MAUVE, alpha);
+    r_ellipse(f, &head, NULL, pal[K_NOTE], alpha);
+    line(f, x + 3 * s, y - 0.5f, x + 3 * s, y - 12 * s, 0.7f, pal[K_NOTE], alpha);
+    line(f, x + 3 * s, y - 12 * s, x + 7 * s, y - 8 * s, 0.7f, pal[K_NOTE], alpha);
 }
 
 static void overlays(uint16_t *f) {
@@ -213,16 +193,16 @@ static void overlays(uint16_t *f) {
 
     if (P->meter > 0.01f) {
         float v = clampf(P->meter_v, 0, 1.5f), w = 76, x0 = 120 - w / 2, y = 9;
-        line(f, x0, y, x0 + w * fmaxf(v, 1), y, 3, C_SURF0, P->meter);
+        line(f, x0, y, x0 + w * fmaxf(v, 1), y, 3, pal[K_TRACK], P->meter);
         if (v > 0.005f)
-            line(f, x0, y, x0 + w * fminf(v, 1), y, 3, C_LAVENDER, P->meter);
+            line(f, x0, y, x0 + w * fminf(v, 1), y, 3, pal[K_METER], P->meter);
         if (v > 1.005f)
-            line(f, x0 + w, y, x0 + w * v, y, 3, C_PEACH, P->meter);
+            line(f, x0 + w, y, x0 + w * v, y, 3, pal[K_OVER], P->meter);
     }
 
-    dot(f, 225, 12, 4, C_BLUE, P->dot);
-    dot(f, 14, 12, 3.5f, C_PEACH, P->mic);
-    dot(f, P->mic > 0.01f ? 26 : 14, 12, 3.5f, C_RED, P->cam);
+    dot(f, 225, 12, 4, pal[K_DOT], P->dot);
+    dot(f, 14, 12, 3.5f, pal[K_MIC], P->mic);
+    dot(f, P->mic > 0.01f ? 26 : 14, 12, 3.5f, pal[K_CAM], P->cam);
 
     if (P->bolt > 0.01f) {
         poly_t b = {.n = 4, .hw = 1.4f};
@@ -231,7 +211,7 @@ static void overlays(uint16_t *f) {
         b.p[1][0] = x - 3, b.p[1][1] = y + 1;
         b.p[2][0] = x + 3, b.p[2][1] = y - 1;
         b.p[3][0] = x - 3, b.p[3][1] = y + 9;
-        r_stroke(f, &b, C_YELLOW, P->bolt);
+        r_stroke(f, &b, pal[K_YELLOW], P->bolt);
     }
 
     if (P->unplug > 0.01f) {
@@ -241,7 +221,34 @@ static void overlays(uint16_t *f) {
         b.p[1][0] = x - 3, b.p[1][1] = y + 1;
         b.p[2][0] = x + 3, b.p[2][1] = y - 1;
         b.p[3][0] = x - 3, b.p[3][1] = y + 9;
-        r_stroke(f, &b, C_LINE, P->unplug);
+        r_stroke(f, &b, pal[K_LINE], P->unplug);
+    }
+
+    if (P->leaf > 0.01f) {
+        float k = P->glyph_k, x = 205 + 4 * sinf(k * 7), y = 26 + 12 * k, a = 0.5f + 0.35f * sinf(k * 7);
+        float ca = cosf(a), sa = sinf(a);
+        poly_t l = {.n = 11, .hw = 1.2f};
+        for (int i = 0; i < 11; i++) {
+            float u = i < 6 ? i / 5.f : (10 - i) / 5.f, side = i < 6 ? 1 : -1;
+            float lx = -7 + 14 * u, ly = side * 4.2f * sinf(u * PI);
+            l.p[i][0] = x + lx * ca - ly * sa, l.p[i][1] = y + lx * sa + ly * ca;
+        }
+        r_stroke(f, &l, pal[K_LEAF], P->leaf);
+        line(f, x - 9 * ca, y - 9 * sa, x + 4 * ca, y + 4 * sa, 0.8f, pal[K_LEAF], P->leaf);
+    }
+
+    if (P->flame > 0.01f) {
+        float k = P->glyph_k, x = 205, y = 30, fl = 1 + 0.12f * sinf(k * 60) + 0.08f * sinf(k * 37);
+        poly_t l = {.n = 12, .hw = 1.3f};
+        for (int i = 0; i < 12; i++) {
+            float a = i * 2 * PI / 11, r = 5.5f;
+            float px = r * sinf(a), py = r * cosf(a);
+            if (py < 0)
+                px *= 1 + py / r * 0.85f, py *= 2.1f * fl;
+            l.p[i][0] = x + px, l.p[i][1] = y + 2 + py;
+        }
+        r_stroke(f, &l, pal[K_FLAME], P->flame);
+        dot(f, x, y + 3, 1.8f, pal[K_YELLOW], P->flame);
     }
 
     if (P->question > 0.01f) {
@@ -252,8 +259,8 @@ static void overlays(uint16_t *f) {
             q.p[k][0] = x + 5 * cosf(a), q.p[k][1] = y - 4 + 5 * sinf(a);
         }
         q.p[7][0] = x, q.p[7][1] = y + 5;
-        r_stroke(f, &q, C_YELLOW, P->question);
-        dot(f, x, y + 10, 1.6f, C_YELLOW, P->question);
+        r_stroke(f, &q, pal[K_YELLOW], P->question);
+        dot(f, x, y + 10, 1.6f, pal[K_YELLOW], P->question);
     }
 
     if (P->sweat >= 0) {
@@ -262,9 +269,9 @@ static void overlays(uint16_t *f) {
         float a = k < 0.15f ? k / 0.15f : k > 0.8f ? (1 - k) / 0.2f : 1;
         tri_t tip = {{sx - 2.6f, sy, sx + 2.6f, sy, sx, sy - 6}};
         r_tri_init(&tip, 0.4f);
-        dot(f, sx, sy + 0.5f, 3, C_SKY, a);
+        dot(f, sx, sy + 0.5f, 3, pal[K_SWEAT], a);
         if (a > 0.5f)
-            r_triangle(f, &tip, NULL, C_SKY);
+            r_triangle(f, &tip, NULL, pal[K_SWEAT]);
     }
 }
 
@@ -272,16 +279,16 @@ void draw_cat(uint16_t *f, const pose_t *p) {
     P = p;
     ct = cosf(p->tilt);
     st = sinf(p->tilt);
-    r_clear(f, C_BASE);
+    r_clear(f, pal[K_BG]);
 
     ell_t head = {p->hx, p->hy, 64 * p->sx, 52 * p->sy};
     ears(f, &head);
-    r_ellipse(f, &head, NULL, C_FUR, 1);
+    r_ellipse(f, &head, NULL, pal[K_FUR], 1);
     for (int i = 0; i < 2; i++) {
         float bx, by;
         at((i ? 1 : -1) * 38, 10, &bx, &by);
         ell_t blush = {bx, by, 8 * p->sx, 4.5f * p->sy};
-        r_ellipse(f, &blush, NULL, C_PINK, p->blush);
+        r_ellipse(f, &blush, NULL, pal[K_INNER], p->blush);
     }
     eyes(f);
     mouth(f);

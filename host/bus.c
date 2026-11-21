@@ -269,6 +269,35 @@ static int on_upower(sd_bus_message *m, void *u, sd_bus_error *e) {
     return 0;
 }
 
+#define PPD "org.freedesktop.UPower.PowerProfiles"
+#define PPD_PATH "/org/freedesktop/UPower/PowerProfiles"
+
+static int power_props(void) {
+    char *p = NULL;
+    sd_bus_error e = SD_BUS_ERROR_NULL;
+    int r = sd_bus_get_property_string(sys, PPD, PPD_PATH, PPD, "ActiveProfile", &e, &p);
+    sd_bus_error_free(&e);
+    if (r < 0)
+        return r;
+    uint8_t v = !strcmp(p, "power-saver") ? PW_SAVER : !strcmp(p, "performance") ? PW_PERFORMANCE
+              : !strcmp(p, "balanced")    ? PW_BALANCED
+                                          : PW_UNKNOWN;
+    if (!(st.have & H_POWER) || v != st.power) {
+        if (verbose)
+            say("power: %s", p);
+        st.power = v;
+        st.have |= H_POWER;
+        st_dirty(false);
+    }
+    free(p);
+    return 0;
+}
+
+static int on_power(sd_bus_message *m, void *u, sd_bus_error *e) {
+    power_props();
+    return 0;
+}
+
 static int inhibit_fd = -1;
 
 static void inhibit(void) {
@@ -325,6 +354,10 @@ int bus_init(void) {
                               "org.freedesktop.DBus.Properties", "PropertiesChanged", on_upower, NULL, NULL);
     if ((r = batt_props()) < 0)
         say("battery: disabled (%s)", strerror(-r));
+    sd_bus_match_signal_async(sys, NULL, PPD, PPD_PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                              on_power, NULL, NULL);
+    if ((r = power_props()) < 0)
+        say("power: disabled (%s)", strerror(-r));
     sd_bus_match_signal_async(sys, NULL, "org.freedesktop.login1", "/org/freedesktop/login1",
                               "org.freedesktop.login1.Manager", "PrepareForSleep", on_sleep, NULL, NULL);
     inhibit();

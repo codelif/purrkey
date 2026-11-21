@@ -18,7 +18,7 @@ typedef struct {
     float ear[2], ear_flat;
     float paw_x[2], paw_y[2], arm[2];
     float whisker, blush;
-    float meter, meter_v, dot, mic, cam, bolt, unplug, unplug_k, question, sweat;
+    float meter, meter_v, dot, mic, cam, bolt, unplug, unplug_k, leaf, flame, glyph_k, question, sweat;
     part_t notes[NPART], z[NPART];
 } pose_t;
 

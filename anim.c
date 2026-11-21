@@ -4,6 +4,7 @@
 #include "cat.h"
 #include "gfx.h"
 #include "link.h"
+#include "theme.h"
 #include "tune.h"
 
 #define PI 3.1415926f
@@ -45,6 +46,7 @@ static float yawn_t = -1, yawn_next = 12;
 static cat_state_t prev;
 static uint16_t have_prev;
 static float bl = 90;
+static float power_t = 9, pace = 1, saver, perf, shake_t = 9;
 static float squint_hold, perk_hold, meter_hold, squint, meter_to, pupil = 1, unplug_t = 9;
 static float flinch_t = 9, cover_t, bolt_t = 9, happy_t, ws_t, cursor_t = 99,
              keys_t = 99;
@@ -58,6 +60,7 @@ static bool was_asleep;
 void anim_init(uint32_t seed) {
     rng = seed | 1;
     memset(&P, 0, sizeof P);
+    theme_step(0);
 }
 
 const pose_t *anim_pose(void) { return &P; }
@@ -189,6 +192,22 @@ static void react(void) {
     P.unplug = pulse(unplug_t, 0.12f, 0.9f, 0.6f);
     P.unplug_k = clampf(unplug_t / 1.62f, 0, 1);
 
+    uint8_t pw = (h & H_POWER) ? s->power : PW_UNKNOWN;
+    if ((h & H_POWER) && (hp & H_POWER) && pw != prev.power && !asleep) {
+        power_t = 0;
+        if (pw == PW_PERFORMANCE)
+            head_v -= 70;
+        else if (blink_t < 0)
+            start_blink(pw == PW_SAVER);
+    }
+    saver = approach(saver, pw == PW_SAVER ? 1 : 0, 2);
+    perf = approach(perf, pw == PW_PERFORMANCE ? 1 : 0, 2);
+    pace = 1 - 0.3f * saver + 0.4f * perf;
+    float glyph = pulse(power_t, 0.15f, 1.3f, 0.5f);
+    P.leaf = pw == PW_SAVER ? glyph : 0;
+    P.flame = pw == PW_PERFORMANCE ? glyph : 0;
+    P.glyph_k = clampf(power_t / 1.95f, 0, 1);
+
     float temp = (h & H_TEMP) ? s->temp : 0;
     bool hot = temp >= T(HOT);
     pant = approach(pant, temp >= T(PANT) && !asleep ? 1 : 0, 3);
@@ -243,7 +262,7 @@ static void react(void) {
         }
     }
 
-    pupil = approach(pupil, 1 + ((h & H_BRIGHT) ? T(PUPIL_DIM) * (1 - s->bright / 100.f) : 0), 6);
+    pupil = approach(pupil, 1 + ((h & H_BRIGHT) ? T(PUPIL_DIM) * (1 - s->bright / 100.f) : 0) + perf * 0.15f, 6);
     P.pupil_w = pupil - flinch * 0.3f;
     P.sweat = sweat_t;
 
@@ -261,23 +280,25 @@ static void react(void) {
     lid = fmaxf(lid, (1 - tired) * 0.7f);
     lid = fmaxf(lid, squint * 0.45f);
     lid = fmaxf(lid, P.unplug * 0.3f);
+    lid = fmaxf(lid, saver * 0.2f);
     lid = fmaxf(lid, arm[0] * arm[1] * 0.5f);
     lid = fmaxf(lid, sleep_amt);
     float m = pulse(yawn_t, 0.5f, 0.9f, 0.5f);
     lid = fmaxf(lid, clampf(m * 1.2f, 0, 1));
     happy = approach(happy, happy_t > 0 ? 1 : 0, 10);
 
-    float breath = sinf(t * 2 * PI / (3.8f + sleep_amt * 1.6f));
+    float breath = sinf(t * 2 * PI / (3.8f + sleep_amt * 1.6f + saver * 1.2f - perf * 0.8f));
     float s_amt = clampf(-head_v * 0.0006f, -0.12f, 0.12f);
     puff = approach(puff, hot ? 0.035f : 0, 2);
     P.sy = 1 + s_amt + (0.008f + 0.006f * sleep_amt) * breath + puff;
     P.sx = 1 - 0.7f * s_amt + puff;
 
     float purr = happy * 0.9f * sinf(t * 58);
-    P.hx = 120 + P.gaze_x * 3 + purr;
+    float shake = expf(-shake_t * 4.5f) * sinf(shake_t * 46);
+    P.hx = 120 + P.gaze_x * 3 + purr + shake * 3;
     P.hy = HEAD_Y + head_y - m * 3 + (0.5f + sleep_amt) * breath + bob + flinch * 5 + P.unplug * 3 + sleep_amt * T(SINK);
     P.face = P.gaze_x * 5;
-    P.tilt = approach(P.tilt, P.question * 0.16f + (ws_t > 0 ? ws_dir * 0.05f : 0), 6);
+    P.tilt = approach(P.tilt, P.question * 0.16f + (ws_t > 0 ? ws_dir * 0.05f : 0), 6) + shake * 0.012f;
 
     P.lid = lid;
     P.happy = happy;
@@ -288,7 +309,7 @@ static void react(void) {
     for (int i = 0; i < 2; i++) {
         float sg = i ? 1 : -1;
         float twitch = 0.32f * expf(-ear_t[i] * 7) * sinf(ear_t[i] * 28);
-        float a = twitch + m * 0.18f - perk * 0.16f - ((h & H_MIC) && s->mic ? 0.08f : 0) + flat * 0.85f;
+        float a = twitch + m * 0.18f - fmaxf(perk, perf * 0.35f) * 0.16f - ((h & H_MIC) && s->mic ? 0.08f : 0) + flat * 0.85f;
         P.ear[i] = sg * a;
     }
     P.ear_flat = flat;
@@ -316,11 +337,12 @@ static void react(void) {
 
 static void idle(void) {
     bool asleep = sleep_amt > 0.5f;
+    float dt = DT * pace;
 
     if (gaze_t < gaze_dur) {
-        gaze_t += DT;
+        gaze_t += dt;
         idle_gaze = gaze_from + (gaze_to - gaze_from) * ease_io(gaze_t / gaze_dur);
-    } else if ((gaze_hold -= DT) <= 0) {
+    } else if ((gaze_hold -= dt) <= 0) {
         static const float spots[] = {-1, -0.55f, 0, 0, 0.55f, 1};
         float to;
         do
@@ -342,12 +364,12 @@ static void idle(void) {
             if (!blink_slow && rnd() < 0.15f)
                 blink_next = 0.12f;
         }
-    } else if ((blink_next -= DT) <= 0 && yawn_t < 0 && !asleep) {
+    } else if ((blink_next -= dt) <= 0 && yawn_t < 0 && !asleep) {
         start_blink(rnd() < 0.12f);
         blink_next = range(T(BLINK_MIN), T(BLINK_MAX));
     }
 
-    if ((ear_next -= DT) <= 0) {
+    if ((ear_next -= dt) <= 0) {
         int i = xs(&rng) & 1;
         ear_t[i] = 0;
         if (rnd() < 0.2f)
@@ -355,7 +377,7 @@ static void idle(void) {
         ear_next = range(3, 9) * (asleep ? 2.5f : 1);
     }
 
-    if ((wh_next -= DT) <= 0 && !asleep) {
+    if ((wh_next -= dt) <= 0 && !asleep) {
         wh_t = 0;
         wh_next = range(4, 10);
     }
@@ -366,7 +388,7 @@ static void idle(void) {
             yawn_t = -1;
             wh_t = 0;
         }
-    } else if ((yawn_next -= DT) <= 0 && blink_t < 0 && !asleep) {
+    } else if ((yawn_next -= dt) <= 0 && blink_t < 0 && !asleep) {
         yawn_t = 0;
         yawn_next = range(T(YAWN_MIN), T(YAWN_MAX));
     }
@@ -389,6 +411,14 @@ void anim_step(void) {
     perk_hold -= DT;
     meter_hold -= DT;
     unplug_t += DT;
+    power_t += DT;
+    shake_t += DT;
+    if (theme_step(DT)) {
+        shake_t = 0;
+        head_v -= 50;
+        ear_t[0] = ear_t[1] = 0;
+        wh_t = 0;
+    }
     flinch_t += DT;
     bolt_t += DT;
     cursor_t += DT;

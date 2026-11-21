@@ -27,7 +27,7 @@ pico_enable_stdio_usb(rowtest 1)
 pico_enable_stdio_uart(rowtest 0)
 pico_add_extra_outputs(rowtest)
 
-add_executable(cat cat.c anim.c draw.c render.c link.c tune.c bootsel.c lcd.c)
+add_executable(cat cat.c anim.c draw.c theme.c render.c link.c tune.c bootsel.c lcd.c)
 target_link_libraries(cat pico_stdlib pico_rand pico_flash hardware_flash hardware_pio hardware_dma hardware_pwm)
 pico_generate_pio_header(cat ${CMAKE_CURRENT_LIST_DIR}/lcd.pio)
 pico_enable_stdio_usb(cat 1)

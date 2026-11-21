@@ -1,5 +1,7 @@
 #pragma once
 
+#include "proto.h"
+
 #include <stdbool.h>
 
 #define TUNE_LIST(X)                     \
@@ -14,6 +16,7 @@
     X(BL_GAMMA, "bl_gamma", 1, 0.2f, 4)       \
     X(BL_IDLE, "bl_idle", 90, 0, 100)         \
     X(BL_SLEEP, "bl_sleep", 5, 0, 100)        \
+    X(THEME, "theme", 0, 0, THEME_COUNT - 1)  \
     X(PUPIL_DIM, "pupil_dim", 0.9f, 0, 2)     \
     X(LOUD, "loud", 100, 10, 150)             \
     X(BOB_AMP, "bob_amp", 1, 0, 3)            \

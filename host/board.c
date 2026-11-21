@@ -237,6 +237,7 @@ static int usage(void) {
           "       catd tune               list tunables\n"
           "       catd tune NAME VALUE    set a tunable live\n"
           "       catd save | reset       save tunables to flash, or reset to defaults\n"
+          "       catd theme [NAME]       list themes, or switch live (catd save keeps it)\n"
           "       catd state              show what the daemon is sending\n"
           "       catd log                follow board logs\n",
           stderr);
@@ -248,7 +249,7 @@ int client_main(int argc, char **argv) {
     cli_fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     struct sockaddr_un a = {.sun_family = AF_UNIX};
     snprintf(a.sun_path, sizeof a.sun_path, "%s", ctl_path());
-    if (strcmp(cmd, "tune") && strcmp(cmd, "save") && strcmp(cmd, "reset") && strcmp(cmd, "state") &&
+    if (strcmp(cmd, "tune") && strcmp(cmd, "save") && strcmp(cmd, "reset") && strcmp(cmd, "state") && strcmp(cmd, "theme") &&
         strcmp(cmd, "log"))
         return usage();
     if (connect(cli_fd, (void *)&a, sizeof a) < 0) {
@@ -283,6 +284,28 @@ int client_main(int argc, char **argv) {
                 return fprintf(stderr, "catd: rejected\n"), 1;
             }
         return fprintf(stderr, "catd: no tunable named %s\n", argv[1]), 1;
+    } else if (!strcmp(cmd, "theme") && argc <= 2) {
+        static const char *names[] = {THEME_NAMES};
+        int c = tunes(t), id = -1;
+        if (c < 0)
+            return fprintf(stderr, "catd: no answer from board\n"), 1;
+        for (int i = 0; i < c; i++)
+            if (!strncmp(t[i].name, "theme", sizeof t[i].name))
+                id = i;
+        if (id < 0)
+            return fprintf(stderr, "catd: board has no themes\n"), 1;
+        if (argc == 1) {
+            for (int i = 0; i < THEME_COUNT; i++)
+                printf("%s %s\n", i == (int)(t[id].value + 0.5f) ? "*" : " ", names[i]);
+            return 0;
+        }
+        for (int i = 0; i < THEME_COUNT; i++)
+            if (!strcmp(names[i], argv[1])) {
+                cat_tune_set_t s = {id, i};
+                csend(P_TUNE_SET, &s, sizeof s);
+                return 0;
+            }
+        return fprintf(stderr, "catd: no theme named %s\n", argv[1]), 1;
     } else if (!strcmp(cmd, "save")) {
         csend(P_TUNE_SAVE, NULL, 0);
         while ((n = crecv(b, sizeof b, 2000)) > 0)
@@ -303,10 +326,10 @@ int client_main(int argc, char **argv) {
         memcpy(&s, b + 1, sizeof s);
         printf("have %03x\nvolume %u muted %u\nbright %u\nplaying %u level %u beats %u beat_ms %u\nkeys %u\n"
                "workspace %d\ncursor %u %u\nnotes %u open %u\nbattery %u charging %u\ntemp %u\n"
-               "idle %u suspend %u\nmic %u cam %u\n",
+               "idle %u suspend %u\nmic %u cam %u\npower %u\n",
                s.have, s.volume, s.muted, s.bright, s.playing, s.level, s.beats, s.beat_ms, s.keys, s.workspace,
                s.cur_x, s.cur_y, s.notes, s.notes_open, s.battery, s.charging, s.temp, s.idle, s.suspend, s.mic,
-               s.cam);
+               s.cam, s.power);
     } else if (!strcmp(cmd, "log")) {
         while ((n = crecv(b, sizeof b, 0)) > 0)
             if (b[0] == P_LOG)
