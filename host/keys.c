@@ -6,12 +6,12 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-#include "catd.h"
+#include "purrkeyd.h"
 
 #ifdef __APPLE__
-#define KEYS_SOCK run_path("catkeys.sock")
+#define KEYS_SOCK run_path("purrkey-keys.sock")
 #else
-#define KEYS_SOCK "/run/catkeys.sock"
+#define KEYS_SOCK "/run/purrkey-keys.sock"
 #endif
 
 static uint8_t part[2];

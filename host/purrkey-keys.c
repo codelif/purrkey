@@ -88,12 +88,12 @@ static void on_accept(lsrc_t *s, int lf, int re, void *u) {
 
 int main(void) {
     if (sd_listen_fds(1) != 1) {
-        fprintf(stderr, "catkeys: expected one socket from systemd\n");
+        fprintf(stderr, "purrkey-keys: expected one socket from systemd\n");
         return 1;
     }
     int kbd = find_kbd();
     if (kbd < 0) {
-        fprintf(stderr, "catkeys: no \"%s\" readable\n", NAME);
+        fprintf(stderr, "purrkey-keys: no \"%s\" readable\n", NAME);
         return 1;
     }
     signal(SIGPIPE, SIG_IGN);

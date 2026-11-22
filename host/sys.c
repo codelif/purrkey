@@ -7,7 +7,7 @@
 #include <sys/inotify.h>
 #include <unistd.h>
 
-#include "catd.h"
+#include "purrkeyd.h"
 
 #define CAM_DEBOUNCE 1000000
 

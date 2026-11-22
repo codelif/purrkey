@@ -8,7 +8,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-#include "catd.h"
+#include "purrkeyd.h"
 
 #define C_STATE 0xF0
 #define MAXCLI 8
@@ -204,7 +204,7 @@ int ctl_init(void) {
         return -errno;
     nonblock(s);
     struct sockaddr_un a = {.sun_family = AF_UNIX};
-    snprintf(a.sun_path, sizeof a.sun_path, "%s", run_path("catd.sock"));
+    snprintf(a.sun_path, sizeof a.sun_path, "%s", run_path("purrkeyd.sock"));
     unlink(a.sun_path);
     if (bind(s, (void *)&a, sizeof a) < 0 || listen(s, 4) < 0) {
         int e = errno;
@@ -266,13 +266,13 @@ static int tunes(cat_tune_t *t) {
 static void print_tune(const cat_tune_t *t) { printf("%-14.20s %8g   [%g .. %g]\n", t->name, t->value, t->min, t->max); }
 
 int usage(void) {
-    fputs("usage: catd [run] [-v] [-f]     run the daemon, -f/--flip shows the cat upside down\n"
-          "       catd tune               list tunables\n"
-          "       catd tune NAME VALUE    set a tunable live\n"
-          "       catd save | reset       save tunables to flash, or reset to defaults\n"
-          "       catd theme [NAME]       list themes, or switch live (catd save keeps it)\n"
-          "       catd state              show what the daemon is sending\n"
-          "       catd log                follow board logs\n",
+    fputs("usage: purrkeyd [-v] [-f]         run the daemon, -f/--flip shows the cat upside down\n"
+          "       purrkey tune               list tunables\n"
+          "       purrkey tune NAME VALUE    set a tunable live\n"
+          "       purrkey save | reset       save tunables to flash, or reset to defaults\n"
+          "       purrkey theme [NAME]       list themes, or switch live (purrkey save keeps it)\n"
+          "       purrkey state              show what the daemon is sending\n"
+          "       purrkey log                follow board logs\n",
           stderr);
     return 2;
 }
@@ -281,12 +281,12 @@ int client_main(int argc, char **argv) {
     const char *cmd = argv[0];
     cli_fd = socket(AF_UNIX, SOCK_STREAM, 0);
     struct sockaddr_un a = {.sun_family = AF_UNIX};
-    snprintf(a.sun_path, sizeof a.sun_path, "%s", run_path("catd.sock"));
+    snprintf(a.sun_path, sizeof a.sun_path, "%s", run_path("purrkeyd.sock"));
     if (strcmp(cmd, "tune") && strcmp(cmd, "save") && strcmp(cmd, "reset") && strcmp(cmd, "state") && strcmp(cmd, "theme") &&
         strcmp(cmd, "log"))
         return usage();
     if (connect(cli_fd, (void *)&a, sizeof a) < 0) {
-        fprintf(stderr, "catd: daemon not running (%s)\n", strerror(errno));
+        fprintf(stderr, "purrkey: daemon not running (%s)\n", strerror(errno));
         return 1;
     }
     uint8_t b[PROTO_MAX + 1];
@@ -296,13 +296,13 @@ int client_main(int argc, char **argv) {
     if (!strcmp(cmd, "tune") && argc == 1) {
         int c = tunes(t);
         if (c < 0)
-            return fprintf(stderr, "catd: no answer from board\n"), 1;
+            return fprintf(stderr, "purrkey: no answer from board\n"), 1;
         for (int i = 0; i < c; i++)
             print_tune(&t[i]);
     } else if (!strcmp(cmd, "tune") && argc == 3) {
         int c = tunes(t);
         if (c < 0)
-            return fprintf(stderr, "catd: no answer from board\n"), 1;
+            return fprintf(stderr, "purrkey: no answer from board\n"), 1;
         char *end;
         float v = strtof(argv[2], &end);
         if (*end)
@@ -314,19 +314,19 @@ int client_main(int argc, char **argv) {
                 while ((n = crecv(b, sizeof b, 1000)) > 0)
                     if (b[0] == P_TUNE_ITEM && b[1] == i)
                         return print_tune((cat_tune_t *)(b + 1)), 0;
-                return fprintf(stderr, "catd: rejected\n"), 1;
+                return fprintf(stderr, "purrkey: rejected\n"), 1;
             }
-        return fprintf(stderr, "catd: no tunable named %s\n", argv[1]), 1;
+        return fprintf(stderr, "purrkey: no tunable named %s\n", argv[1]), 1;
     } else if (!strcmp(cmd, "theme") && argc <= 2) {
         static const char *names[] = {THEME_NAMES};
         int c = tunes(t), id = -1;
         if (c < 0)
-            return fprintf(stderr, "catd: no answer from board\n"), 1;
+            return fprintf(stderr, "purrkey: no answer from board\n"), 1;
         for (int i = 0; i < c; i++)
             if (!strncmp(t[i].name, "theme", sizeof t[i].name))
                 id = i;
         if (id < 0)
-            return fprintf(stderr, "catd: board has no themes\n"), 1;
+            return fprintf(stderr, "purrkey: board has no themes\n"), 1;
         if (argc == 1) {
             for (int i = 0; i < THEME_COUNT; i++)
                 printf("%s %s\n", i == (int)(t[id].value + 0.5f) ? "*" : " ", names[i]);
@@ -338,18 +338,18 @@ int client_main(int argc, char **argv) {
                 csend(P_TUNE_SET, &s, sizeof s);
                 return 0;
             }
-        return fprintf(stderr, "catd: no theme named %s\n", argv[1]), 1;
+        return fprintf(stderr, "purrkey: no theme named %s\n", argv[1]), 1;
     } else if (!strcmp(cmd, "save")) {
         csend(P_TUNE_SAVE, NULL, 0);
         while ((n = crecv(b, sizeof b, 2000)) > 0)
             if (b[0] == P_LOG)
                 return printf("%.*s\n", (int)n - 1, b + 1), 0;
-        return fprintf(stderr, "catd: no answer from board\n"), 1;
+        return fprintf(stderr, "purrkey: no answer from board\n"), 1;
     } else if (!strcmp(cmd, "reset")) {
         csend(P_TUNE_RESET, NULL, 0);
         int c = tunes(t);
         if (c < 0)
-            return fprintf(stderr, "catd: no answer from board\n"), 1;
+            return fprintf(stderr, "purrkey: no answer from board\n"), 1;
         puts("reset to defaults (not saved)");
     } else if (!strcmp(cmd, "state")) {
         csend(C_STATE, NULL, 0);

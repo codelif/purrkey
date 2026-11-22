@@ -9,7 +9,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "catd.h"
+#include "purrkeyd.h"
 
 // mediaremote needs an entitlement only apple binaries have, so the adapter rides inside /usr/bin/perl
 #define LINE_MAX_ 65536

@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>in.codelif.catd</string>
+	<string>in.codelif.purrkey-keys</string>
 	<key>CFBundleName</key>
-	<string>catd</string>
+	<string>purrkey-keys</string>
 	<key>CFBundleExecutable</key>
-	<string>catd</string>
+	<string>purrkey-keys</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleVersion</key>
@@ -18,7 +18,5 @@
 	<string>14.2</string>
 	<key>LSUIElement</key>
 	<true/>
-	<key>NSAudioCaptureUsageDescription</key>
-	<string>The cat on your desk bobs its head to whatever is playing.</string>
 </dict>
 </plist>

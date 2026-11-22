@@ -7,7 +7,7 @@
 #include <errno.h>
 #include <stdlib.h>
 
-#include "catd.h"
+#include "purrkeyd.h"
 
 #define IDLE_SEC_DEFAULT 300
 
@@ -112,7 +112,7 @@ static void thermal(void) {
 static void watch(void);
 
 int power_init(void) {
-    const char *env = getenv("CATD_IDLE_SEC");
+    const char *env = getenv("PURRKEY_IDLE_SEC");
     if (env && atol(env) > 0)
         idle_sec = atol(env);
 

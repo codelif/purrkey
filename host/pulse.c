@@ -8,7 +8,7 @@
 #include <sys/time.h>
 #include <time.h>
 
-#include "catd.h"
+#include "purrkeyd.h"
 
 #define RATE 48000
 #define HOP 512
@@ -293,9 +293,9 @@ static void on_state(pa_context *c, void *u) {
 
 static void connect_ctx(void) {
     pa_proplist *p = pa_proplist_new();
-    pa_proplist_sets(p, PA_PROP_APPLICATION_NAME, "catd");
-    pa_proplist_sets(p, PA_PROP_APPLICATION_ID, "catd");
-    ctx = pa_context_new_with_proplist(&api, "catd", p);
+    pa_proplist_sets(p, PA_PROP_APPLICATION_NAME, "purrkeyd");
+    pa_proplist_sets(p, PA_PROP_APPLICATION_ID, "purrkeyd");
+    ctx = pa_context_new_with_proplist(&api, "purrkeyd", p);
     pa_proplist_free(p);
     pa_context_set_state_callback(ctx, on_state, NULL);
     pa_context_connect(ctx, NULL, PA_CONTEXT_NOFAIL, NULL);

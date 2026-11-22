@@ -3,10 +3,10 @@
 # signs with a local self-signed identity so tcc grants survive rebuilds, makes it on first run.
 # the identity lives in its own keychain, its random password in the login keychain.
 set -eu
-dir="$HOME/.local/share/catd"
+dir="$HOME/.local/share/purrkeyd"
 kc="$dir/sign.keychain-db"
-svc=catd-sign
-cn=catd-local
+svc=purrkeyd-sign
+cn=purrkeyd-local
 
 if [ ! -f "$kc" ]; then
     mkdir -p "$dir"

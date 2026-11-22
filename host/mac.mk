@@ -1,4 +1,4 @@
-# macos: catd and catkeys build as tiny ui-less app bundles so tcc grants stick to a signed identity
+# macos: purrkeyd and purrkey-keys build as tiny ui-less app bundles so tcc grants stick to a signed identity
 
 APPS ?= $(HOME)/Applications
 AGENTS = $(HOME)/Library/LaunchAgents
@@ -14,19 +14,19 @@ MRA = build/mediaremote-adapter
 
 CFLAGS += -mmacosx-version-min=14.2 -I$(AUBIO)/include
 OBJCFLAGS = -fobjc-arc
-HDR = catd.h loop.h loop_int.h ../proto.h
+HDR = purrkeyd.h loop.h loop_int.h ../proto.h
 
-CATD_SRC = catd.c board.c board_mac.c loop.c loop_mac.c keys.c cam_mac.c music_mac.c
-CATD_OBJC = audio_mac.m desk_mac.m power_mac.m
-CATD_OBJ = $(CATD_SRC:%.c=build/%.o) $(CATD_OBJC:%.m=build/%.o)
-CATD_LIBS = $(AUBIO)/lib/libaubio.a -framework CoreFoundation -framework IOKit -framework CoreAudio \
+PURRKEYD_SRC = purrkeyd.c board.c board_mac.c loop.c loop_mac.c keys.c cam_mac.c music_mac.c
+PURRKEYD_OBJC = audio_mac.m desk_mac.m power_mac.m
+PURRKEYD_OBJ = $(PURRKEYD_SRC:%.c=build/%.o) $(PURRKEYD_OBJC:%.m=build/%.o)
+PURRKEYD_LIBS = $(AUBIO)/lib/libaubio.a -framework CoreFoundation -framework IOKit -framework CoreAudio \
 	-framework CoreMediaIO -framework CoreGraphics -framework AppKit -framework Foundation \
 	-framework Accelerate -framework AudioToolbox
 
-KEYS_OBJ = build/catkeys_mac.o build/loop.o build/loop_mac.o
+KEYS_OBJ = build/purrkey-keys_mac.o build/loop.o build/loop_mac.o
 KEYS_LIBS = -framework CoreFoundation -framework ApplicationServices
 
-all: build/catd.app build/catkeys.app
+all: build/purrkeyd.app build/purrkey-keys.app
 
 build:
 	mkdir -p build
@@ -45,22 +45,22 @@ $(MRA)/.built: | build
 	cmake --build $(MRA)/build --target MediaRemoteAdapter >/dev/null
 	touch $@
 
-build/catd.app: $(CATD_OBJ) $(MRA)/.built mac/catd.plist mac/sign.sh
+build/purrkeyd.app: $(PURRKEYD_OBJ) $(MRA)/.built mac/purrkeyd.plist mac/sign.sh
 	rm -rf $@
 	mkdir -p $@/Contents/MacOS $@/Contents/Resources $@/Contents/Frameworks
-	cp mac/catd.plist $@/Contents/Info.plist
-	$(CC) -o $@/Contents/MacOS/catd $(CATD_OBJ) $(CATD_LIBS)
+	cp mac/purrkeyd.plist $@/Contents/Info.plist
+	$(CC) -o $@/Contents/MacOS/purrkeyd $(PURRKEYD_OBJ) $(PURRKEYD_LIBS)
 	ditto $(MRA)/build/MediaRemoteAdapter.framework $@/Contents/Frameworks/MediaRemoteAdapter.framework
 	cp $(MRA)/bin/mediaremote-adapter.pl $@/Contents/Resources/
 	sh mac/sign.sh $@/Contents/Frameworks/MediaRemoteAdapter.framework
-	sh mac/sign.sh $@ --identifier in.codelif.catd
+	sh mac/sign.sh $@ --identifier in.codelif.purrkeyd
 
-build/catkeys.app: $(KEYS_OBJ) mac/catkeys.plist mac/sign.sh
+build/purrkey-keys.app: $(KEYS_OBJ) mac/purrkey-keys.plist mac/sign.sh
 	rm -rf $@
 	mkdir -p $@/Contents/MacOS
-	cp mac/catkeys.plist $@/Contents/Info.plist
-	$(CC) -o $@/Contents/MacOS/catkeys $(KEYS_OBJ) $(KEYS_LIBS)
-	sh mac/sign.sh $@ --identifier in.codelif.catkeys --options runtime
+	cp mac/purrkey-keys.plist $@/Contents/Info.plist
+	$(CC) -o $@/Contents/MacOS/purrkey-keys $(KEYS_OBJ) $(KEYS_LIBS)
+	sh mac/sign.sh $@ --identifier in.codelif.purrkey-keys --options runtime
 
 # launchd won't expand ~, so the agent plists get real paths baked in
 define agent
@@ -71,25 +71,26 @@ define agent
 	launchctl bootstrap gui/$(UID) $(AGENTS)/$(1).plist
 endef
 
-install: build/catd.app
+install: build/purrkeyd.app
 	mkdir -p $(APPS) $(AGENTS) $(HOME)/.local/bin
-	launchctl bootout gui/$(UID)/in.codelif.catd 2>/dev/null || true
-	rm -rf $(APPS)/catd.app
-	ditto build/catd.app $(APPS)/catd.app
-	ln -sf $(APPS)/catd.app/Contents/MacOS/catd $(HOME)/.local/bin/catd
-	$(call agent,in.codelif.catd,$(if $(filter 1,$(FLIP)),\t\t<string>-f</string>\n,))
+	launchctl bootout gui/$(UID)/in.codelif.purrkeyd 2>/dev/null || true
+	rm -rf $(APPS)/purrkeyd.app
+	ditto build/purrkeyd.app $(APPS)/purrkeyd.app
+	ln -sf $(APPS)/purrkeyd.app/Contents/MacOS/purrkeyd $(HOME)/.local/bin/purrkeyd
+	ln -sf $(APPS)/purrkeyd.app/Contents/MacOS/purrkeyd $(HOME)/.local/bin/purrkey
+	$(call agent,in.codelif.purrkeyd,$(if $(filter 1,$(FLIP)),\t\t<string>-f</string>\n,))
 
-install-keys: build/catkeys.app
+install-keys: build/purrkey-keys.app
 	mkdir -p $(APPS) $(AGENTS)
-	launchctl bootout gui/$(UID)/in.codelif.catkeys 2>/dev/null || true
-	rm -rf $(APPS)/catkeys.app
-	ditto build/catkeys.app $(APPS)/catkeys.app
-	$(call agent,in.codelif.catkeys,)
+	launchctl bootout gui/$(UID)/in.codelif.purrkey-keys 2>/dev/null || true
+	rm -rf $(APPS)/purrkey-keys.app
+	ditto build/purrkey-keys.app $(APPS)/purrkey-keys.app
+	$(call agent,in.codelif.purrkey-keys,)
 
 uninstall:
-	for a in in.codelif.catd in.codelif.catkeys; do launchctl bootout gui/$(UID)/$$a 2>/dev/null || true; done
-	rm -rf $(APPS)/catd.app $(APPS)/catkeys.app $(HOME)/.local/bin/catd
-	rm -f $(AGENTS)/in.codelif.catd.plist $(AGENTS)/in.codelif.catkeys.plist
+	for a in in.codelif.purrkeyd in.codelif.purrkey-keys; do launchctl bootout gui/$(UID)/$$a 2>/dev/null || true; done
+	rm -rf $(APPS)/purrkeyd.app $(APPS)/purrkey-keys.app $(HOME)/.local/bin/purrkeyd $(HOME)/.local/bin/purrkey
+	rm -f $(AGENTS)/in.codelif.purrkeyd.plist $(AGENTS)/in.codelif.purrkey-keys.plist
 
 clean:
 	rm -rf build

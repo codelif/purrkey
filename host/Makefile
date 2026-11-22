@@ -10,17 +10,17 @@ CFLAGS += -D_GNU_SOURCE
 PKGS = libsystemd libudev libpulse aubio wayland-client
 PROTO = /usr/share/wayland-protocols/staging/ext-idle-notify/ext-idle-notify-v1.xml
 
-SRC = catd.c board.c board_linux.c loop.c loop_linux.c pulse.c bus.c hypr.c sys.c idle.c keys.c idle-proto.c
+SRC = purrkeyd.c board.c board_linux.c loop.c loop_linux.c pulse.c bus.c hypr.c sys.c idle.c keys.c idle-proto.c
 OBJ = $(SRC:.c=.o)
-HDR = catd.h loop.h loop_int.h ../proto.h idle-proto.h
+HDR = purrkeyd.h loop.h loop_int.h ../proto.h idle-proto.h
 
-all: catd catkeys units/catkeys.socket
+all: purrkeyd purrkey-keys units/purrkey-keys.socket
 
-catd: $(OBJ)
+purrkeyd: $(OBJ)
 	$(CC) -o $@ $(OBJ) $(shell pkg-config --libs $(PKGS)) -lm
 
-catkeys: catkeys.c loop.c loop_linux.c loop.h loop_int.h
-	$(CC) $(CFLAGS) -o $@ catkeys.c loop.c loop_linux.c $(shell pkg-config --cflags --libs libsystemd)
+purrkey-keys: purrkey-keys.c loop.c loop_linux.c loop.h loop_int.h
+	$(CC) $(CFLAGS) -o $@ purrkey-keys.c loop.c loop_linux.c $(shell pkg-config --cflags --libs libsystemd)
 
 %.o: %.c $(HDR)
 	$(CC) $(CFLAGS) $(shell pkg-config --cflags $(PKGS)) -c -o $@ $<
@@ -31,22 +31,24 @@ idle-proto.h: $(PROTO)
 idle-proto.c: $(PROTO)
 	wayland-scanner private-code $< $@
 
-units/catkeys.socket: units/catkeys.socket.in
+units/purrkey-keys.socket: units/purrkey-keys.socket.in
 	sed "s/@GROUP@/$(shell id -gn)/" $< > $@
 
-install: catd
-	install -Dm755 catd $(HOME)/.local/bin/catd
-	install -Dm644 units/catd.service $(HOME)/.config/systemd/user/catd.service
+install: purrkeyd
+	install -Dm755 purrkeyd $(HOME)/.local/bin/purrkeyd
+	ln -sf purrkeyd $(HOME)/.local/bin/purrkey
+	install -Dm644 units/purrkeyd.service $(HOME)/.config/systemd/user/purrkeyd.service
 
-install-keys: catkeys units/catkeys.socket
-	install -Dm755 catkeys /usr/local/bin/catkeys
-	install -Dm644 units/catkeys.sysusers /etc/sysusers.d/catkeys.conf
-	install -Dm644 units/70-catkeys.rules /etc/udev/rules.d/70-catkeys.rules
-	install -Dm644 units/catkeys.socket /etc/systemd/system/catkeys.socket
-	install -Dm644 units/catkeys.service /etc/systemd/system/catkeys.service
+install-keys: purrkey-keys units/purrkey-keys.socket
+	install -Dm755 purrkey-keys /usr/local/bin/purrkey-keys
+	install -Dm644 units/purrkey-keys.sysusers /etc/sysusers.d/purrkey-keys.conf
+	install -Dm644 units/70-purrkey-keys.rules /etc/udev/rules.d/70-purrkey-keys.rules
+	install -Dm644 units/60-purrkey.rules /etc/udev/rules.d/60-purrkey.rules
+	install -Dm644 units/purrkey-keys.socket /etc/systemd/system/purrkey-keys.socket
+	install -Dm644 units/purrkey-keys.service /etc/systemd/system/purrkey-keys.service
 
 clean:
-	rm -f catd catkeys *.o idle-proto.[ch] units/catkeys.socket
+	rm -f purrkeyd purrkey-keys *.o idle-proto.[ch] units/purrkey-keys.socket
 
 .PHONY: all clean install install-keys
 

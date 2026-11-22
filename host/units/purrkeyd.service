@@ -1,10 +1,10 @@
 [Unit]
-Description=cat status link for the rp2350-geek
+Description=purrkey status link
 PartOf=hyprland-session.target
 After=hyprland-session.target
 
 [Service]
-ExecStart=%h/.local/bin/catd
+ExecStart=%h/.local/bin/purrkeyd
 Restart=on-failure
 RestartSec=2
 

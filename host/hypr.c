@@ -6,7 +6,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-#include "catd.h"
+#include "purrkeyd.h"
 
 static char dir[96];
 static int ev_fd = -1;

@@ -1,5 +1,5 @@
-catd
-catkeys
+purrkeyd
+purrkey-keys
 *.o
 idle-proto.[ch]
-units/catkeys.socket
+units/purrkey-keys.socket

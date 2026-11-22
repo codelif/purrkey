@@ -9,7 +9,7 @@
 
 #include <systemd/sd-bus.h>
 
-#include "catd.h"
+#include "purrkeyd.h"
 
 #define MPRIS "org.mpris.MediaPlayer2."
 #define NOTIF "org.freedesktop.Notifications"
@@ -354,7 +354,7 @@ static void inhibit(void) {
     sd_bus_message *r = NULL;
     int fd;
     if (sd_bus_call_method(sys, "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager",
-                           "Inhibit", NULL, &r, "ssss", "sleep", "catd", "cat falls asleep first", "delay") >= 0 &&
+                           "Inhibit", NULL, &r, "ssss", "sleep", "purrkeyd", "cat falls asleep first", "delay") >= 0 &&
         sd_bus_message_read(r, "h", &fd) >= 0)
         inhibit_fd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
     sd_bus_message_unref(r);

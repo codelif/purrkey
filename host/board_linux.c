@@ -1,21 +1,36 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <libudev.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <termios.h>
 #include <unistd.h>
 
-#include "catd.h"
-
-#define BOARD_PATH "/dev/serial/by-id/usb-Raspberry_Pi_Pico_" BOARD_SERIAL "-if00"
+#include "purrkeyd.h"
 
 static struct udev *udev;
 static struct udev_monitor *mon;
+static char cur[64];
 
-static void board_open(void) {
-    if (board_attached())
+static bool hex_is(struct udev_device *d, const char *attr, unsigned want) {
+    const char *v = udev_device_get_sysattr_value(d, attr);
+    return v && strtoul(v, NULL, 16) == want;
+}
+
+static bool is_board(struct udev_device *tty) {
+    struct udev_device *itf = udev_device_get_parent_with_subsystem_devtype(tty, "usb", "usb_interface");
+    struct udev_device *dev = udev_device_get_parent_with_subsystem_devtype(tty, "usb", "usb_device");
+    if (!itf || !dev || !hex_is(itf, "bInterfaceNumber", 0))
+        return false;
+    const char *sn = udev_device_get_sysattr_value(dev, "serial");
+    return hex_is(dev, "idVendor", BOARD_VID) && hex_is(dev, "idProduct", BOARD_PID) && sn && !strcmp(sn, BOARD_SERIAL);
+}
+
+static void board_open(const char *node) {
+    if (board_attached() || !node)
         return;
-    int f = open(BOARD_PATH, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+    int f = open(node, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
     if (f < 0)
         return;
     struct termios t;
@@ -25,16 +40,32 @@ static void board_open(void) {
         tcsetattr(f, TCSANOW, &t);
     }
     tcflush(f, TCIOFLUSH);
+    snprintf(cur, sizeof cur, "%s", node);
     board_attach(f);
+}
+
+static void scan(void) {
+    struct udev_enumerate *e = udev_enumerate_new(udev);
+    udev_enumerate_add_match_subsystem(e, "tty");
+    udev_enumerate_scan_devices(e);
+    struct udev_list_entry *l;
+    udev_list_entry_foreach(l, udev_enumerate_get_list_entry(e)) {
+        struct udev_device *d = udev_device_new_from_syspath(udev, udev_list_entry_get_name(l));
+        if (d && is_board(d))
+            board_open(udev_device_get_devnode(d));
+        if (d)
+            udev_device_unref(d);
+    }
+    udev_enumerate_unref(e);
 }
 
 static void on_udev(lsrc_t *s, int fd, int events, void *u) {
     struct udev_device *d;
     while ((d = udev_monitor_receive_device(mon))) {
-        const char *a = udev_device_get_action(d);
-        if (a && !strcmp(a, "add"))
-            board_open();
-        else if (a && !strcmp(a, "remove") && board_attached() && access(BOARD_PATH, F_OK) < 0)
+        const char *a = udev_device_get_action(d), *node = udev_device_get_devnode(d);
+        if (a && !strcmp(a, "add") && is_board(d))
+            board_open(node);
+        else if (a && !strcmp(a, "remove") && board_attached() && node && !strcmp(node, cur))
             board_detach();
         udev_device_unref(d);
     }
@@ -49,7 +80,7 @@ int board_init(void) {
         return r;
     if (!loop_io(udev_monitor_get_fd(mon), L_IN, on_udev, NULL))
         return -ENOMEM;
-    board_open();
+    scan();
     if (!board_attached())
         say("board: not connected, waiting");
     return 0;

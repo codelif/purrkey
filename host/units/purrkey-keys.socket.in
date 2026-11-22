@@ -1,8 +1,8 @@
 [Unit]
-Description=cat keypress counter socket
+Description=purrkey keypress counter socket
 
 [Socket]
-ListenStream=/run/catkeys.sock
+ListenStream=/run/purrkey-keys.sock
 SocketUser=root
 SocketGroup=@GROUP@
 SocketMode=0660

@@ -2,7 +2,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <dlfcn.h>
 
-#include "catd.h"
+#include "purrkeyd.h"
 
 // private skylight calls, the only way to learn which space number is active
 typedef int CGSConnectionID;

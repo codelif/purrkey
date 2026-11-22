@@ -7,6 +7,8 @@
 #include "../proto.h"
 #include "loop.h"
 
+#define BOARD_VID 0x1209
+#define BOARD_PID 0x000a
 #define BOARD_SERIAL "0A6A2EDBDA30B190"
 
 extern cat_state_t st;

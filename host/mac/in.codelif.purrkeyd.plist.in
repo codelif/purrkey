@@ -3,10 +3,10 @@
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>in.codelif.catd</string>
+	<string>in.codelif.purrkeyd</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>@APPS@/catd.app/Contents/MacOS/catd</string>
+		<string>@APPS@/purrkeyd.app/Contents/MacOS/purrkeyd</string>
 @FLAGS@	</array>
 	<key>RunAtLoad</key>
 	<true/>
@@ -20,6 +20,6 @@
 	<key>ProcessType</key>
 	<string>Interactive</string>
 	<key>StandardErrorPath</key>
-	<string>@HOME@/Library/Logs/catd.log</string>
+	<string>@HOME@/Library/Logs/purrkeyd.log</string>
 </dict>
 </plist>

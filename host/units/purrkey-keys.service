@@ -1,11 +1,11 @@
 [Unit]
-Description=cat keypress counter
-Requires=catkeys.socket
+Description=purrkey keypress counter
+Requires=purrkey-keys.socket
 
 [Service]
-ExecStart=/usr/local/bin/catkeys
-User=catkeys
-Group=catkeys
+ExecStart=/usr/local/bin/purrkey-keys
+User=purrkey-keys
+Group=purrkey-keys
 Restart=always
 RestartSec=2
 UMask=0077

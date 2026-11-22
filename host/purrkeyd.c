@@ -1,4 +1,4 @@
-#include "catd.h"
+#include "purrkeyd.h"
 
 #include <fcntl.h>
 #include <getopt.h>
@@ -64,11 +64,14 @@ void st_dirty(bool now) {
 static void on_signal(lsrc_t *s, void *u) { loop_exit(0); }
 
 static bool lock(void) {
-    int fd = open(run_path("catd.lock"), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    int fd = open(run_path("purrkeyd.lock"), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     return fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0;
 }
 
 int main(int argc, char **argv) {
+    const char *self = strrchr(argv[0], '/');
+    if (!strcmp(self ? self + 1 : argv[0], "purrkey"))
+        return argc > 1 ? client_main(argc - 1, argv + 1) : usage();
     if (argc > 1 && argv[1][0] != '-' && strcmp(argv[1], "run"))
         return client_main(argc - 1, argv + 1);
     static const struct option longs[] = {{"flip", no_argument, NULL, 'f'}, {0}};
@@ -85,7 +88,7 @@ int main(int argc, char **argv) {
         return usage();
     st.have |= H_FLIP;
     if (!lock())
-        return fprintf(stderr, "catd: already running\n"), 1;
+        return fprintf(stderr, "purrkeyd: already running\n"), 1;
     setvbuf(stderr, NULL, _IOLBF, 0);
     signal(SIGPIPE, SIG_IGN);
 

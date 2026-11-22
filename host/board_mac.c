@@ -8,13 +8,25 @@
 #include <termios.h>
 #include <unistd.h>
 
-#include "catd.h"
+#include "purrkeyd.h"
 
 static IONotificationPortRef port;
 static char cur[128];
 
-// the serial number sits on the usb device a few registry levels above the tty
+static bool num_is(io_service_t s, CFStringRef key, int want) {
+    CFTypeRef v = IORegistryEntrySearchCFProperty(s, kIOServicePlane, key, NULL,
+                                                  kIORegistryIterateRecursively | kIORegistryIterateParents);
+    int got = -1;
+    bool ok = v && CFGetTypeID(v) == CFNumberGetTypeID() && CFNumberGetValue(v, kCFNumberIntType, &got) && got == want;
+    if (v)
+        CFRelease(v);
+    return ok;
+}
+
+// the ids and serial sit on the usb device a few registry levels above the tty
 static bool path_of(io_service_t s, char *out, size_t n) {
+    if (!num_is(s, CFSTR("idVendor"), BOARD_VID) || !num_is(s, CFSTR("idProduct"), BOARD_PID))
+        return false;
     CFTypeRef sn = IORegistryEntrySearchCFProperty(s, kIOServicePlane, CFSTR("USB Serial Number"), NULL,
                                                    kIORegistryIterateRecursively | kIORegistryIterateParents);
     bool ok = sn && CFGetTypeID(sn) == CFStringGetTypeID() &&

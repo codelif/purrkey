@@ -3,10 +3,10 @@
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>in.codelif.catkeys</string>
+	<string>in.codelif.purrkey-keys</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>@APPS@/catkeys.app/Contents/MacOS/catkeys</string>
+		<string>@APPS@/purrkey-keys.app/Contents/MacOS/purrkey-keys</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
@@ -17,6 +17,6 @@
 	<key>ProcessType</key>
 	<string>Interactive</string>
 	<key>StandardErrorPath</key>
-	<string>@HOME@/Library/Logs/catkeys.log</string>
+	<string>@HOME@/Library/Logs/purrkey-keys.log</string>
 </dict>
 </plist>

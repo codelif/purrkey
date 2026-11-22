@@ -7,7 +7,7 @@
 #include <math.h>
 #include <unistd.h>
 
-#include "catd.h"
+#include "purrkeyd.h"
 
 #define HOP 512
 
@@ -215,7 +215,7 @@ static void capture_start(void) {
 static void capture_open(void) {
     CATapDescription *desc = [[CATapDescription alloc] initMonoGlobalTapButExcludeProcesses:@[]];
     desc.privateTap = YES;
-    desc.name = @"catd beat tap";
+    desc.name = @"purrkeyd beat tap";
     OSStatus e = AudioHardwareCreateProcessTap(desc, &tap);
     if (e) {
         say("audio: tap failed (%d)", (int)e);
@@ -233,7 +233,7 @@ static void capture_open(void) {
     }
     // the output device is the clock, the tap rides along as the only input
     NSDictionary *d = @{
-        @kAudioAggregateDeviceNameKey : @"catd beat tap",
+        @kAudioAggregateDeviceNameKey : @"purrkeyd beat tap",
         @kAudioAggregateDeviceUIDKey : NSUUID.UUID.UUIDString,
         @kAudioAggregateDeviceMainSubDeviceKey : (__bridge NSString *)out_uid,
         @kAudioAggregateDeviceIsPrivateKey : @YES,
@@ -311,7 +311,7 @@ void audio_capture(bool on) {
 }
 
 int audio_init(void) {
-    dsp = dispatch_queue_create("catd.dsp", DISPATCH_QUEUE_SERIAL);
+    dsp = dispatch_queue_create("purrkeyd.dsp", DISPATCH_QUEUE_SERIAL);
     vol_changed = ^(UInt32 n, const AudioObjectPropertyAddress *a) {
       volume();
     };

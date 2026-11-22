@@ -3,7 +3,7 @@
 #include <errno.h>
 #include <stdlib.h>
 
-#include "catd.h"
+#include "purrkeyd.h"
 
 // cameras report whether any process has them running, no camera permission needed to ask
 static CMIOObjectPropertyAddress running = {kCMIODevicePropertyDeviceIsRunningSomewhere,

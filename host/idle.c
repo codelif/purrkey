@@ -3,7 +3,7 @@
 #include <string.h>
 #include <wayland-client.h>
 
-#include "catd.h"
+#include "purrkeyd.h"
 #include "idle-proto.h"
 
 #define IDLE_SEC_DEFAULT 300
@@ -64,7 +64,7 @@ int idle_init(void) {
     wl_display_roundtrip(dpy);
     if (!seat || !notifier)
         return -ENOTSUP;
-    const char *env = getenv("CATD_IDLE_SEC");
+    const char *env = getenv("PURRKEY_IDLE_SEC");
     long sec = env ? atol(env) : IDLE_SEC_DEFAULT;
     if (sec <= 0)
         sec = IDLE_SEC_DEFAULT;

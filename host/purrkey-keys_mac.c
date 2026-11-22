@@ -11,7 +11,7 @@
 
 #include "loop.h"
 
-// only this binary holds input monitoring, catd just gets key counts, never keys
+// only this binary holds input monitoring, purrkeyd just gets key counts, never keys
 #define BATCH_US 50000
 #define MAXCLI 4
 
@@ -52,7 +52,7 @@ static void on_try(lsrc_t *s, void *u) {
     if (!tap) {
         // one prompt pointing at system settings, then keep checking until it's granted
         if (!asked) {
-            fprintf(stderr, "catkeys: needs input monitoring, asking\n");
+            fprintf(stderr, "purrkey-keys: needs input monitoring, asking\n");
             CGRequestListenEventAccess();
             asked = true;
         }
@@ -62,7 +62,7 @@ static void on_try(lsrc_t *s, void *u) {
     CFRunLoopSourceRef src = CFMachPortCreateRunLoopSource(NULL, tap, 0);
     CFRunLoopAddSource(CFRunLoopGetMain(), src, kCFRunLoopCommonModes);
     CFRelease(src);
-    fprintf(stderr, "catkeys: listening\n");
+    fprintf(stderr, "purrkey-keys: listening\n");
 }
 
 static void on_accept(lsrc_t *s, int lf, int re, void *u) {
@@ -85,14 +85,14 @@ int main(void) {
     char dir[200];
     struct sockaddr_un a = {.sun_family = AF_UNIX};
     if (!confstr(_CS_DARWIN_USER_TEMP_DIR, dir, sizeof dir))
-        return fprintf(stderr, "catkeys: no user temp dir\n"), 1;
-    snprintf(a.sun_path, sizeof a.sun_path, "%scatkeys.sock", dir);
+        return fprintf(stderr, "purrkey-keys: no user temp dir\n"), 1;
+    snprintf(a.sun_path, sizeof a.sun_path, "%spurrkey-keys.sock", dir);
     signal(SIGPIPE, SIG_IGN);
     setvbuf(stderr, NULL, _IOLBF, 0);
 
     int s = socket(AF_UNIX, SOCK_STREAM, 0);
     if (s < 0)
-        return perror("catkeys: socket"), 1;
+        return perror("purrkey-keys: socket"), 1;
     fcntl(s, F_SETFL, fcntl(s, F_GETFL) | O_NONBLOCK);
     fcntl(s, F_SETFD, FD_CLOEXEC);
     unlink(a.sun_path);
@@ -100,7 +100,7 @@ int main(void) {
     int r = bind(s, (void *)&a, sizeof a);
     umask(old);
     if (r < 0 || listen(s, 4) < 0)
-        return perror("catkeys: bind"), 1;
+        return perror("purrkey-keys: bind"), 1;
 
     if (loop_init() < 0)
         return 1;
