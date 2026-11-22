@@ -201,3 +201,27 @@ bool store_wipe(void) {
     next_seq = 0;
     return true;
 }
+
+bool store_sector_backed(int s) { return s == S_MASTER || (s >= S_BLOB && s < S_SLOTS + STORE_SLOTS / PER_SEC); }
+
+const uint8_t *store_sector(int s) { return at(s); }
+
+bool store_sector_blank(int s) {
+    for (int k = 0; k < SEC; k += 4)
+        if (*(const uint32_t *)(at(s) + k) != 0xffffffffu)
+            return false;
+    return true;
+}
+
+void store_sector_put(int s, const uint8_t *d) { raw_write(s, d, SEC); }
+
+void store_erase_all(void) {
+    for (int s = 0; s < STORE_SECTORS; s++)
+        if (!store_sector_blank(s))
+            raw_write(s, NULL, 0);
+}
+
+void store_reload(void) {
+    next_seq = 0;
+    store_init();
+}

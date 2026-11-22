@@ -15,5 +15,6 @@ size_t cr_p256_sign(const uint8_t priv[32], const uint8_t hash[32], uint8_t *der
 bool cr_p256_ecdh(const uint8_t priv[32], const uint8_t peer[64], uint8_t z[32]);
 bool cr_hkdf(const uint8_t *ikm, size_t n, const char *info, uint8_t out[32]);
 bool cr_aes_cbc(bool enc, const uint8_t key[32], const uint8_t iv[16], const uint8_t *in, size_t n, uint8_t *out);
+void cr_aes_ctr(const uint8_t key[32], uint32_t ctr, const uint8_t *in, size_t n, uint8_t *out);
 bool cr_eq(const void *a, const void *b, size_t n);
 void cr_wipe(void *p, size_t n);

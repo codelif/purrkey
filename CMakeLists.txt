@@ -12,7 +12,7 @@ set(CMAKE_C_STANDARD 11)
 
 pico_sdk_init()
 
-add_executable(purrkey cat.c anim.c prompt.c draw.c theme.c render.c link.c tune.c bootsel.c lcd.c usb.c hid.c cbor.c ctap.c u2f.c crypto.c store.c)
+add_executable(purrkey cat.c anim.c prompt.c draw.c theme.c render.c link.c tune.c bootsel.c lcd.c usb.c hid.c cbor.c ctap.c u2f.c mgmt.c crypto.c store.c)
 target_include_directories(purrkey PRIVATE ${CMAKE_CURRENT_LIST_DIR})
 target_link_libraries(purrkey pico_multicore pico_mbedtls tinyusb_device pico_usb_reset pico_unique_id pico_stdlib pico_rand pico_flash hardware_flash hardware_pio hardware_dma hardware_pwm)
 pico_generate_pio_header(purrkey ${CMAKE_CURRENT_LIST_DIR}/lcd.pio)

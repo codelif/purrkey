@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "mgmt.h"
 #include "pico/stdio/driver.h"
 #include "pico/stdio_usb.h"
 #include "pico/stdlib.h"
@@ -99,6 +100,9 @@ static void dispatch(const uint8_t *p, size_t n) {
         tune_reset();
         send_all();
         break;
+    default:
+        if (p[0] >= P_MG_FIRST && p[0] <= P_MG_LAST)
+            mgmt_submit(p, n + 1);
     }
 }
 

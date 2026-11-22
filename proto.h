@@ -3,11 +3,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PROTO_VERSION 5
+#define PROTO_VERSION 6
 
 #define THEME_NAMES "mocha", "latte", "ginger", "midnight", "frappe", "siamese"
 #define THEME_COUNT 6
-#define PROTO_MAX 96
+#define PROTO_MAX 224
 
 enum {
     P_HELLO = 0x01,
@@ -18,11 +18,33 @@ enum {
     P_TUNE_LIST = 0x23,
     P_PROMPT = 0x30,
     P_PROMPT_CANCEL = 0x31,
+    P_PK_LIST = 0x40,
+    P_PK_DELETE = 0x41,
+    P_BK_BEGIN = 0x42,
+    P_BK_READ = 0x43,
+    P_RS_BEGIN = 0x44,
+    P_RS_WRITE = 0x45,
+    P_RS_END = 0x46,
+    P_BK_END = 0x47,
+    P_MG_CANCEL = 0x48,
     P_LOG = 0x80,
     P_INFO = 0x81,
     P_TUNE_ITEM = 0x82,
     P_PROMPT_DONE = 0x83,
+    P_PK_ITEM = 0x84,
+    P_PK_END = 0x85,
+    P_MG_RESULT = 0x86,
+    P_BK_KEY = 0x87,
+    P_BK_DATA = 0x88,
 };
+
+#define P_MG_FIRST P_PK_LIST
+#define P_MG_LAST P_MG_CANCEL
+#define P_MG_REPLY(t) ((t) >= P_PK_ITEM && (t) <= P_BK_DATA)
+#define BK_CHUNK 128
+#define BK_CHUNKS_PER_SEC 32
+
+enum { MG_OK, MG_DENIED, MG_BADARG, MG_NOSESSION, MG_MAC, MG_TOOLATE, MG_BUSY, MG_FLASH, MG_GONE };
 
 enum { PK_PASSKEY = 1, PK_GPG, PK_TOTP, PK_RESET, PK_EXPORT, PK_DELETE, PK_IMPORT };
 enum { PR_APPROVE = 1, PR_DECLINE, PR_TIMEOUT, PR_CANCEL, PR_BUSY };
@@ -84,6 +106,33 @@ typedef struct __attribute__((packed)) {
     uint16_t id;
     uint8_t result;
 } cat_prompt_done_t;
+
+typedef struct __attribute__((packed)) {
+    uint16_t idx;
+    uint32_t seq;
+    uint8_t id8[8];
+    uint8_t rp_len, name_len, disp_len;
+    char text[192];
+} cat_pk_item_t;
+
+typedef struct __attribute__((packed)) {
+    uint16_t idx;
+    uint8_t id8[8];
+} cat_pk_delete_t;
+
+typedef struct __attribute__((packed)) {
+    uint8_t status, prompt;
+} cat_mg_result_t;
+
+typedef struct __attribute__((packed)) {
+    uint8_t pub[64];
+    uint64_t sectors;
+} cat_bk_key_t;
+
+typedef struct __attribute__((packed)) {
+    uint16_t chunk;
+    uint8_t ct[BK_CHUNK], mac[16];
+} cat_bk_data_t;
 
 static inline size_t cobs_encode(const uint8_t *in, size_t n, uint8_t *out) {
     size_t o = 1, code_at = 0;

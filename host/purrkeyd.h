@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 #include "../proto.h"
 #include "loop.h"
@@ -27,6 +28,11 @@ void board_send(uint8_t type, const void *p, size_t n);
 void ctl_broadcast(const uint8_t *p, size_t n);
 int ctl_init(void);
 int client_main(int argc, char **argv);
+void csend(uint8_t type, const void *p, size_t n);
+ssize_t crecv(uint8_t *b, size_t n, int ms);
+int passkeys_cmd(int argc, char **argv);
+int backup_cmd(int argc, char **argv);
+int restore_cmd(int argc, char **argv);
 int usage(void);
 
 int keys_init(void);

@@ -7,10 +7,10 @@ include mac.mk
 else
 
 CFLAGS += -D_GNU_SOURCE
-PKGS = libsystemd libudev libpulse aubio wayland-client
+PKGS = libsystemd libudev libpulse aubio wayland-client libcrypto
 PROTO = /usr/share/wayland-protocols/staging/ext-idle-notify/ext-idle-notify-v1.xml
 
-SRC = purrkeyd.c board.c board_linux.c loop.c loop_linux.c pulse.c bus.c hypr.c sys.c idle.c keys.c idle-proto.c
+SRC = purrkeyd.c board.c vault.c board_linux.c loop.c loop_linux.c pulse.c bus.c hypr.c sys.c idle.c keys.c idle-proto.c
 OBJ = $(SRC:.c=.o)
 HDR = purrkeyd.h loop.h loop_int.h ../proto.h idle-proto.h
 
@@ -37,6 +37,7 @@ units/purrkey-keys.socket: units/purrkey-keys.socket.in
 install: purrkeyd
 	install -Dm755 purrkeyd $(HOME)/.local/bin/purrkeyd
 	ln -sf purrkeyd $(HOME)/.local/bin/purrkey
+	install -Dm755 purrkey-pick $(HOME)/.local/bin/purrkey-pick
 	install -Dm644 units/purrkeyd.service $(HOME)/.config/systemd/user/purrkeyd.service
 
 install-keys: purrkey-keys units/purrkey-keys.socket

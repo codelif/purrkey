@@ -5,6 +5,7 @@ AGENTS = $(HOME)/Library/LaunchAgents
 FLIP ?= 0
 UID := $(shell id -u)
 AUBIO := $(shell brew --prefix aubio)
+OPENSSL := $(shell brew --prefix openssl@3)
 
 # pinned, the framework gets loaded into perl running as you, read the diff before bumping
 MRA_REPO = https://github.com/ungive/mediaremote-adapter.git
@@ -12,14 +13,14 @@ MRA_TAG = v0.7.7
 MRA_COMMIT = e3ff5021eb0875858bd05f48d2e9ba2e962d1cf6
 MRA = build/mediaremote-adapter
 
-CFLAGS += -mmacosx-version-min=14.2 -I$(AUBIO)/include
+CFLAGS += -mmacosx-version-min=14.2 -I$(AUBIO)/include -I$(OPENSSL)/include
 OBJCFLAGS = -fobjc-arc
 HDR = purrkeyd.h loop.h loop_int.h ../proto.h
 
-PURRKEYD_SRC = purrkeyd.c board.c board_mac.c loop.c loop_mac.c keys.c cam_mac.c music_mac.c
+PURRKEYD_SRC = purrkeyd.c board.c vault.c board_mac.c loop.c loop_mac.c keys.c cam_mac.c music_mac.c
 PURRKEYD_OBJC = audio_mac.m desk_mac.m power_mac.m
 PURRKEYD_OBJ = $(PURRKEYD_SRC:%.c=build/%.o) $(PURRKEYD_OBJC:%.m=build/%.o)
-PURRKEYD_LIBS = $(AUBIO)/lib/libaubio.a -framework CoreFoundation -framework IOKit -framework CoreAudio \
+PURRKEYD_LIBS = $(AUBIO)/lib/libaubio.a $(OPENSSL)/lib/libcrypto.a -framework CoreFoundation -framework IOKit -framework CoreAudio \
 	-framework CoreMediaIO -framework CoreGraphics -framework AppKit -framework Foundation \
 	-framework Accelerate -framework AudioToolbox
 

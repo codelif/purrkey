@@ -31,3 +31,10 @@ size_t store_blob(const uint8_t **p);
 bool store_blob_put(const uint8_t *p, size_t n);
 bool store_wipe(void);
 bool store_set_master(const uint8_t m[32]);
+#define STORE_SECTORS 64
+bool store_sector_backed(int s);
+const uint8_t *store_sector(int s);
+bool store_sector_blank(int s);
+void store_sector_put(int s, const uint8_t *d);
+void store_erase_all(void);
+void store_reload(void);

@@ -12,6 +12,7 @@
 #include "pico/time.h"
 #include "prompt.h"
 #include "proto.h"
+#include "mgmt.h"
 #include "store.h"
 
 enum { C_MAKE = 1, C_GET = 2, C_INFO = 4, C_PIN = 6, C_RESET = 7, C_NEXT = 8, C_SELECT = 0x0b, C_BLOBS = 0x0c };
@@ -1018,6 +1019,8 @@ bool ctap_cred_key(const uint8_t *id, const uint8_t rp_hash[32], uint8_t priv[32
 }
 
 static void handle(const hid_msg_t *m) {
+    if (mgmt_restoring())
+        return hid_error(6);
     if (m->cmd == HID_WINK) {
         wink = true;
         return hid_reply(HID_WINK, NULL, 0);
@@ -1070,5 +1073,6 @@ void ctap_core1(void) {
             busy_wait_us(300);
         }
         u2f_tick();
+        mgmt_tick();
     }
 }

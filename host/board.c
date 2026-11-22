@@ -64,6 +64,9 @@ static void nonblock(int f) {
 static int fd = -1;
 static lsrc_t *io;
 static defr_t rx;
+static int mg_owner = -1;
+
+static void cli_send(int i, const uint8_t *p, size_t n);
 
 bool board_attached(void) { return fd >= 0; }
 
@@ -96,6 +99,11 @@ static void packet(const uint8_t *p, size_t n) {
             say("board: protocol %u, expected %u", i.version, PROTO_VERSION);
         else if (verbose)
             say("board: protocol %u, %u tunables, up %u ms", i.version, i.ntunes, i.uptime_ms);
+    }
+    if (P_MG_REPLY(p[0])) {
+        if (mg_owner >= 0)
+            cli_send(mg_owner, p, n);
+        return;
     }
     ctl_broadcast(p, n);
 }
@@ -138,6 +146,10 @@ static struct {
 } cli[MAXCLI];
 
 static void cli_drop(int i) {
+    if (mg_owner == i) {
+        board_send(P_MG_CANCEL, NULL, 0);
+        mg_owner = -1;
+    }
     loop_free(cli[i].io);
     close(cli[i].fd);
     cli[i].fd = -1;
@@ -176,8 +188,11 @@ static void on_cli(lsrc_t *s, int f, int events, void *u) {
             uint8_t r[1 + sizeof st] = {C_STATE};
             memcpy(r + 1, &st, sizeof st);
             cli_send(i, r, sizeof r);
-        } else if (p[0] >= P_HELLO && p[0] < P_LOG)
+        } else if (p[0] >= P_HELLO && p[0] < P_LOG) {
+            if (p[0] >= P_MG_FIRST && p[0] <= P_MG_LAST)
+                mg_owner = i;
             board_send(p[0], p + 1, m - 1);
+        }
     }
 }
 
@@ -221,13 +236,13 @@ static uint8_t cin[256];
 static const uint8_t *cin_p;
 static size_t cin_n;
 
-static void csend(uint8_t type, const void *p, size_t n) {
+void csend(uint8_t type, const void *p, size_t n) {
     uint8_t enc[ENC_MAX];
     size_t m = frame(type, p, n, enc);
     send(cli_fd, enc, m, MSG_NOSIGNAL);
 }
 
-static ssize_t crecv(uint8_t *b, size_t n, int ms) {
+ssize_t crecv(uint8_t *b, size_t n, int ms) {
     struct timeval tv = {ms / 1000, ms % 1000 * 1000};
     setsockopt(cli_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
     uint8_t out[sizeof crx.b];
@@ -273,7 +288,7 @@ static int prompt_cmd(int argc, char **argv) {
     }
     struct timeval tv;
     gettimeofday(&tv, NULL);
-    pid = q.id = tv.tv_usec ^ getpid();
+    pid = q.id = (tv.tv_usec ^ getpid()) & 0x7fff;
     signal(SIGINT, prompt_abort);
     signal(SIGTERM, prompt_abort);
     csend(P_PROMPT, &q, sizeof q);
@@ -318,7 +333,12 @@ int usage(void) {
           "       purrkey theme [NAME]       list themes, or switch live (purrkey save keeps it)\n"
           "       purrkey state              show what the daemon is sending\n"
           "       purrkey log                follow board logs\n"
-          "       purrkey prompt KIND [SEC]  test prompt: passkey, gpg or totp, default 30 s\n",
+          "       purrkey prompt KIND [SEC]  test prompt: passkey, gpg or totp, default 30 s\n"
+          "       purrkey passkeys [-t]      list passkeys on the board, -t for tab separated\n"
+          "       purrkey passkeys delete N  delete passkey N, confirmed on the board\n"
+          "       purrkey passkeys pick      rofi picker\n"
+          "       purrkey backup [-o PATH]   gpg encrypted backup, -o - for stdout\n"
+          "       purrkey restore FILE       restore a backup, needs a fresh plug-in\n",
           stderr);
     return 2;
 }
@@ -329,7 +349,8 @@ int client_main(int argc, char **argv) {
     struct sockaddr_un a = {.sun_family = AF_UNIX};
     snprintf(a.sun_path, sizeof a.sun_path, "%s", run_path("purrkeyd.sock"));
     if (strcmp(cmd, "tune") && strcmp(cmd, "save") && strcmp(cmd, "reset") && strcmp(cmd, "state") && strcmp(cmd, "theme") &&
-        strcmp(cmd, "log") && strcmp(cmd, "prompt"))
+        strcmp(cmd, "log") && strcmp(cmd, "prompt") && strcmp(cmd, "passkeys") && strcmp(cmd, "backup") &&
+        strcmp(cmd, "restore"))
         return usage();
     if (connect(cli_fd, (void *)&a, sizeof a) < 0) {
         fprintf(stderr, "purrkey: daemon not running (%s)\n", strerror(errno));
@@ -341,6 +362,12 @@ int client_main(int argc, char **argv) {
 
     if (!strcmp(cmd, "prompt"))
         return prompt_cmd(argc, argv);
+    if (!strcmp(cmd, "passkeys"))
+        return passkeys_cmd(argc, argv);
+    if (!strcmp(cmd, "backup"))
+        return backup_cmd(argc, argv);
+    if (!strcmp(cmd, "restore"))
+        return restore_cmd(argc, argv);
     if (!strcmp(cmd, "tune") && argc == 1) {
         int c = tunes(t);
         if (c < 0)

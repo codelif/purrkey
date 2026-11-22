@@ -146,6 +146,22 @@ bool cr_aes_cbc(bool enc, const uint8_t key[32], const uint8_t iv[16], const uin
     return ok;
 }
 
+void cr_aes_ctr(const uint8_t key[32], uint32_t ctr, const uint8_t *in, size_t n, uint8_t *out) {
+    mbedtls_aes_context a;
+    mbedtls_aes_init(&a);
+    mbedtls_aes_setkey_enc(&a, key, 256);
+    uint8_t blk[16], ks[16];
+    for (size_t off = 0; off < n; off += 16, ctr++) {
+        memset(blk, 0, 12);
+        blk[12] = ctr >> 24, blk[13] = ctr >> 16, blk[14] = ctr >> 8, blk[15] = ctr;
+        mbedtls_aes_crypt_ecb(&a, MBEDTLS_AES_ENCRYPT, blk, ks);
+        for (size_t k = 0; k < 16 && off + k < n; k++)
+            out[off + k] = in[off + k] ^ ks[k];
+    }
+    mbedtls_platform_zeroize(ks, 16);
+    mbedtls_aes_free(&a);
+}
+
 bool cr_eq(const void *a, const void *b, size_t n) {
     const volatile uint8_t *x = a, *y = b;
     uint8_t d = 0;

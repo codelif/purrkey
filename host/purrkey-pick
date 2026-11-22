@@ -1,0 +1,17 @@
+#!/bin/sh
+pk=$(dirname "$(readlink -f "$0")")/purrkey
+[ -x "$pk" ] || pk=purrkey
+list=$("$pk" passkeys -t) || exit 1
+[ -n "$list" ] || { notify-send purrkey "no passkeys on the board"; exit 0; }
+pick=$(printf '%s\n' "$list" | awk -F'\t' '{ d = $4 != "" ? "  (" $4 ")" : ""; printf "%s\t%s  %s%s\n", $1, $2, $3, d }' |
+    rofi -dmenu -i -p passkeys -display-columns 2 -display-column-separator '\t') || exit 0
+idx=${pick%%	*}
+what=${pick#*	}
+act=$(printf 'keep\ndelete\n' | rofi -dmenu -p "$what") || exit 0
+[ "$act" = delete ] || exit 0
+notify-send purrkey "press the button on the board to delete $what"
+if out=$("$pk" passkeys delete "$idx" 2>&1); then
+    notify-send purrkey "deleted $what"
+else
+    notify-send purrkey "${out#purrkey: }"
+fi

@@ -4,6 +4,7 @@
 #include "hid.h"
 #include "lcd.h"
 #include "link.h"
+#include "mgmt.h"
 #include "pico/multicore.h"
 #include "pico/rand.h"
 #include "pico/stdlib.h"
@@ -36,6 +37,7 @@ int main(void) {
         input_step(bootsel_down());
         link_poll();
         ctap_ui();
+        mgmt_ui();
         lcd_flip((link_state.have & H_FLIP) && link_state.flip);
         anim_step();
     }
