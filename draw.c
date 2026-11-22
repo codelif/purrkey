@@ -33,25 +33,27 @@ static void line(uint16_t *f, float x0, float y0, float x1, float y1, float hw, 
 }
 
 static void ears(uint16_t *f, const ell_t *head) {
-    static const float ear[3][2] = {{-60, -24}, {-14, -50}, {-48, -82}};
     for (int i = 0; i < 2; i++) {
-        float sg = i ? 1 : -1, a = P->ear[i], ca = cosf(a), sa = sinf(a), shrink = 1 - 0.25f * P->ear_flat;
-        float px = -sg * (ear[0][0] + ear[1][0]) / 2, py = (ear[0][1] + ear[1][1]) / 2;
-        float pts[3][2], gx = 0, gy = 0;
-        for (int k = 0; k < 3; k++) {
-            float dx = -sg * ear[k][0] - px, dy = (ear[k][1] - py) * (k == 2 ? shrink : 1);
-            pts[k][0] = px + ca * dx - sa * dy;
-            pts[k][1] = py + sa * dx + ca * dy;
-            gx += pts[k][0] / 3;
-            gy += pts[k][1] / 3;
+        float sg = i ? 1 : -1, out = sg * P->ear[i], th = 0.52f + 1.05f * out;
+        float fl = P->ear_flat, len = 54 * (1 - 0.4f * fl), shift = -P->face / P->sx * 0.7f;
+        float b[2][2], phi[2] = {1.22f + 0.22f * out, 0.18f + 0.7f * out}, ri[2] = {0.86f, 0.86f};
+        for (int k = 0; k < 2; k++) {
+            b[k][0] = sg * 64 * ri[k] * sinf(phi[k]) + shift;
+            b[k][1] = -52 * ri[k] * cosf(phi[k]);
         }
+        float mx = (b[0][0] + b[1][0]) / 2, my = (b[0][1] + b[1][1]) / 2, tx = mx + sg * len * sinf(th), ty = my - len * cosf(th);
+        float lo[3][2] = {{b[0][0], b[0][1]}, {b[1][0], b[1][1]}, {tx, ty}}, li[3][2];
+        for (int k = 0; k < 2; k++) {
+            float w = k ? 0.35f + 0.25f * fl : 0.35f;
+            li[k][0] = b[k][0] + (mx - b[k][0]) * w;
+            li[k][1] = b[k][1] + (my - b[k][1]) * w;
+        }
+        li[2][0] = mx + (tx - mx) * (0.74f - 0.22f * fl);
+        li[2][1] = my + (ty - my) * (0.74f - 0.22f * fl);
         tri_t outer, inner;
         for (int k = 0; k < 3; k++) {
-            float ox, oy, ix, iy;
-            at(pts[k][0] - P->face / P->sx * 0.7f, pts[k][1], &ox, &oy);
-            at(gx + (pts[k][0] - gx) * 0.55f - P->face / P->sx * 0.7f, gy + 3 + (pts[k][1] - gy) * 0.55f, &ix, &iy);
-            outer.v[2 * k] = ox, outer.v[2 * k + 1] = oy;
-            inner.v[2 * k] = ix, inner.v[2 * k + 1] = iy;
+            at(lo[k][0], lo[k][1], &outer.v[2 * k], &outer.v[2 * k + 1]);
+            at(li[k][0], li[k][1], &inner.v[2 * k], &inner.v[2 * k + 1]);
         }
         r_tri_init(&outer, 5);
         r_tri_init(&inner, 3);
