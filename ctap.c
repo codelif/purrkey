@@ -13,6 +13,7 @@
 #include "prompt.h"
 #include "proto.h"
 #include "mgmt.h"
+#include "pgp.h"
 #include "store.h"
 
 enum { C_MAKE = 1, C_GET = 2, C_INFO = 4, C_PIN = 6, C_RESET = 7, C_NEXT = 8, C_SELECT = 0x0b, C_BLOBS = 0x0c };
@@ -87,8 +88,10 @@ void ctap_ui(void) {
 
 static uint16_t next_id;
 
+uint16_t ctap_prompt_id(void) { return 0x8000 | (++next_id & 0x7fff); }
+
 static void ui_start(box_t *b, uint8_t kind, uint32_t hold) {
-    b->id = 0x8000 | (++next_id & 0x7fff);
+    b->id = ctap_prompt_id();
     b->kind = kind;
     b->hold = hold;
     b->result = 0;
@@ -129,6 +132,7 @@ uint8_t ctap_ask(uint8_t kind, uint32_t hold, bool hid) {
             b->result = c ? PR_CANCEL : PR_TIMEOUT;
             break;
         }
+        pgp_tick();
         busy_wait_us(1000);
     }
     if (hid)
@@ -1062,6 +1066,7 @@ void ctap_core1(void) {
     bootsel_block();
     store_init();
     bootsel_unblock();
+    pgp_init();
     new_ka();
     while (true) {
         const hid_msg_t *m = hid_poll();
@@ -1074,5 +1079,6 @@ void ctap_core1(void) {
         }
         u2f_tick();
         mgmt_tick();
+        pgp_tick();
     }
 }

@@ -51,6 +51,8 @@ void tud_hid_report_complete_cb(uint8_t instance, const uint8_t *report, uint16_
 }
 
 static void on_bell(void) {
+    if (!multicore_doorbell_is_set_current_core(bell))
+        return;
     multicore_doorbell_clear_current_core(bell);
     critical_section_enter_blocking(&cs);
     kick();
@@ -61,8 +63,7 @@ void hid_init(void) {
     critical_section_init(&cs);
     bell = multicore_doorbell_claim_unused(1u << 0, true);
     uint n = multicore_doorbell_irq_num(bell);
-    irq_set_exclusive_handler(n, on_bell);
-    irq_set_priority(n, PICO_DEFAULT_IRQ_PRIORITY);
+    irq_add_shared_handler(n, on_bell, PICO_SHARED_IRQ_HANDLER_DEFAULT_ORDER_PRIORITY);
     irq_set_enabled(n, true);
 }
 

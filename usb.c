@@ -1,20 +1,23 @@
 #include "pico/unique_id.h"
 #include "pico/usb_reset.h"
 #include "tusb.h"
+#include "ccid.h"
 #include "hid.h"
 
-enum { ITF_CDC, ITF_CDC_DATA, ITF_HID, ITF_RESET, ITF_MAX };
-enum { STR_LANG, STR_MANUF, STR_PRODUCT, STR_SERIAL, STR_CDC, STR_HID, STR_RESET };
+enum { ITF_CDC, ITF_CDC_DATA, ITF_HID, ITF_CCID, ITF_RESET, ITF_MAX };
+enum { STR_LANG, STR_MANUF, STR_PRODUCT, STR_SERIAL, STR_CDC, STR_HID, STR_CCID, STR_RESET };
 
 #define EP_CDC_NOTIF 0x81
 #define EP_CDC_OUT 0x02
 #define EP_CDC_IN 0x82
 #define EP_HID_OUT 0x03
 #define EP_HID_IN 0x83
+#define EP_CCID_OUT 0x04
+#define EP_CCID_IN 0x84
 
 static const uint8_t report_desc[] = {TUD_HID_REPORT_DESC_FIDO_U2F(HID_PACKET)};
 
-#define CFG_LEN (TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN + TUD_HID_INOUT_DESC_LEN + TUD_RPI_RESET_DESC_LEN)
+#define CFG_LEN (TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN + TUD_HID_INOUT_DESC_LEN + CCID_DESC_LEN + TUD_RPI_RESET_DESC_LEN)
 
 static const tusb_desc_device_t dev = {
     .bLength = sizeof(tusb_desc_device_t),
@@ -37,6 +40,7 @@ static const uint8_t cfg[CFG_LEN] = {
     TUD_CONFIG_DESCRIPTOR(1, ITF_MAX, 0, CFG_LEN, 0, 250),
     TUD_CDC_DESCRIPTOR(ITF_CDC, STR_CDC, EP_CDC_NOTIF, 8, EP_CDC_OUT, EP_CDC_IN, 64),
     TUD_HID_INOUT_DESCRIPTOR(ITF_HID, STR_HID, HID_ITF_PROTOCOL_NONE, sizeof report_desc, EP_HID_OUT, EP_HID_IN, HID_PACKET, 5),
+    TUD_CCID_DESCRIPTOR(ITF_CCID, STR_CCID, EP_CCID_OUT, EP_CCID_IN),
     TUD_RPI_RESET_DESCRIPTOR(ITF_RESET, STR_RESET),
 };
 
@@ -47,6 +51,7 @@ static const char *const strs[] = {
     [STR_SERIAL] = serial,
     [STR_CDC] = "purrkey link",
     [STR_HID] = "purrkey fido",
+    [STR_CCID] = "purrkey card",
     [STR_RESET] = "Reset",
 };
 
