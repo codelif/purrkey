@@ -484,7 +484,7 @@ static void make_cred(const uint8_t *d, size_t n) {
         return reply(st, 0);
     if (sp[8].p)
         return reply(zero_pin(sp[8]), 0);
-    if ((o.has_up && !o.up) || (o.has_uv && o.uv))
+    if (o.has_up && !o.up)
         return reply(S_INVALID_OPT, 0);
 
     uint8_t prot = 0;
@@ -587,7 +587,7 @@ static void make_cred(const uint8_t *d, size_t n) {
     uint8_t ad[400];
     cw_t a = {ad, 0, sizeof ad};
     cw_raw(&a, rp_hash, 32);
-    uint8_t fl = 0x41 | (prot || want_hmac ? 0x80 : 0);
+    uint8_t fl = 0x41 | (o.uv ? 0x04 : 0) | (prot || want_hmac ? 0x80 : 0);
     static const uint8_t zero[20];
     cw_raw(&a, &fl, 1);
     cw_raw(&a, zero, 4);
@@ -729,8 +729,6 @@ static void get_assert(const uint8_t *d, size_t n) {
         return reply(zero_pin(sp[6]), 0);
     if (o.has_rk)
         return reply(S_UNSUPPORTED_OPT, 0);
-    if (o.uv)
-        return reply(S_INVALID_OPT, 0);
 
     memset(&ga.h, 0, sizeof ga.h);
     ga.want_blob = false;
@@ -779,7 +777,7 @@ static void get_assert(const uint8_t *d, size_t n) {
                 if (cr_texteq(k, kn, "id")) {
                     if (!cr_bytes(&r, &p, &pn))
                         return reply(S_CBOR_TYPE, 0);
-                    if (!allowed && check_id(p, pn, ga.rp_hash) && (p[17] & 3) < 3) {
+                    if (!allowed && check_id(p, pn, ga.rp_hash) && ((p[17] & 3) < 3 || o.uv)) {
                         memcpy(allow_id, p, CRED_ID_LEN);
                         allowed = true;
                     }
@@ -793,7 +791,7 @@ static void get_assert(const uint8_t *d, size_t n) {
     } else {
         for (int i = 0; i < STORE_SLOTS; i++) {
             const slot_t *s = store_slot(i);
-            if (s && !memcmp(s->rp_hash, ga.rp_hash, 32) && s->prot < 2) {
+            if (s && !memcmp(s->rp_hash, ga.rp_hash, 32) && (s->prot < 2 || o.uv)) {
                 int k = ga.n++;
                 while (k > 0 && store_slot(ga.list[k - 1])->seq < s->seq) {
                     ga.list[k] = ga.list[k - 1];
@@ -807,12 +805,12 @@ static void get_assert(const uint8_t *d, size_t n) {
     }
 
     ga.flags = 0;
-    if (o.up) {
+    if (o.up || o.uv) {
         if ((st = up_status(ask(PK_PASSKEY, 0)))) {
             ga.n = 0;
             return reply(st, 0);
         }
-        ga.flags = 1;
+        ga.flags = 1 | (o.uv ? 0x04 : 0);
     }
     ga.pos = 1;
     ga.at = time_us_64();
@@ -978,10 +976,12 @@ static size_t info(cw_t *w) {
     static const uint8_t aaguid[16];
     cw_bytes(w, aaguid, 16);
     cw_int(w, 4);
-    cw_map(w, 5);
+    cw_map(w, 6);
     cw_text(w, "rk");
     cw_bool(w, true);
     cw_text(w, "up");
+    cw_bool(w, true);
+    cw_text(w, "uv");
     cw_bool(w, true);
     cw_text(w, "plat");
     cw_bool(w, false);
