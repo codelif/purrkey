@@ -19,12 +19,17 @@ typedef struct {
     float paw_x[2], paw_y[2], arm[2];
     float whisker, blush;
     float meter, meter_v, dot, mic, cam, bolt, unplug, unplug_k, leaf, flame, glyph_k, question, sweat;
+    float bar, bar_left, bar_tint, icon, icon_dy, icon_grey, check;
+    uint8_t icon_kind, res;
     part_t notes[NPART], z[NPART];
 } pose_t;
 
 void anim_init(uint32_t seed);
 void anim_step(void);
 void anim_pet(void);
+void anim_double(void);
+void anim_prompt(uint8_t kind);
+void anim_prompt_done(uint8_t result);
 const pose_t *anim_pose(void);
 float anim_backlight(void);
 

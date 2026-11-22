@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <signal.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -246,6 +247,50 @@ static ssize_t crecv(uint8_t *b, size_t n, int ms) {
     }
 }
 
+static uint16_t pid;
+
+static void prompt_abort(int sig) {
+    csend(P_PROMPT_CANCEL, &pid, sizeof pid);
+    _exit(3);
+}
+
+static int prompt_cmd(int argc, char **argv) {
+    static const char *kinds[] = {[PK_PASSKEY] = "passkey", [PK_GPG] = "gpg", [PK_TOTP] = "totp"};
+    static const char *res[] = {[PR_APPROVE] = "approved", [PR_DECLINE] = "declined", [PR_TIMEOUT] = "timed out",
+                                [PR_CANCEL] = "cancelled", [PR_BUSY] = "busy"};
+    cat_prompt_t q = {0, 0, 300};
+    for (int i = 1; i < 4; i++)
+        if (argc > 1 && !strcmp(argv[1], kinds[i]))
+            q.kind = i;
+    if (!q.kind || argc > 3)
+        return usage();
+    if (argc == 3) {
+        char *end;
+        float sec = strtof(argv[2], &end);
+        if (*end || sec <= 0 || sec > 600)
+            return usage();
+        q.timeout_ds = sec * 10;
+    }
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    pid = q.id = tv.tv_usec ^ getpid();
+    signal(SIGINT, prompt_abort);
+    signal(SIGTERM, prompt_abort);
+    csend(P_PROMPT, &q, sizeof q);
+    uint8_t b[PROTO_MAX + 1];
+    ssize_t n;
+    while ((n = crecv(b, sizeof b, q.timeout_ds * 100 + 3000)) > 0)
+        if (b[0] == P_PROMPT_DONE && n == 1 + sizeof(cat_prompt_done_t)) {
+            cat_prompt_done_t d;
+            memcpy(&d, b + 1, sizeof d);
+            if (d.id != pid)
+                continue;
+            puts(d.result < sizeof res / sizeof *res && res[d.result] ? res[d.result] : "?");
+            return d.result == PR_APPROVE ? 0 : d.result == PR_DECLINE ? 1 : d.result == PR_TIMEOUT ? 2 : 3;
+        }
+    return fprintf(stderr, "purrkey: no answer from board\n"), 3;
+}
+
 static int tunes(cat_tune_t *t) {
     csend(P_TUNE_LIST, NULL, 0);
     uint8_t b[PROTO_MAX + 1];
@@ -272,7 +317,8 @@ int usage(void) {
           "       purrkey save | reset       save tunables to flash, or reset to defaults\n"
           "       purrkey theme [NAME]       list themes, or switch live (purrkey save keeps it)\n"
           "       purrkey state              show what the daemon is sending\n"
-          "       purrkey log                follow board logs\n",
+          "       purrkey log                follow board logs\n"
+          "       purrkey prompt KIND [SEC]  test prompt: passkey, gpg or totp, default 30 s\n",
           stderr);
     return 2;
 }
@@ -283,7 +329,7 @@ int client_main(int argc, char **argv) {
     struct sockaddr_un a = {.sun_family = AF_UNIX};
     snprintf(a.sun_path, sizeof a.sun_path, "%s", run_path("purrkeyd.sock"));
     if (strcmp(cmd, "tune") && strcmp(cmd, "save") && strcmp(cmd, "reset") && strcmp(cmd, "state") && strcmp(cmd, "theme") &&
-        strcmp(cmd, "log"))
+        strcmp(cmd, "log") && strcmp(cmd, "prompt"))
         return usage();
     if (connect(cli_fd, (void *)&a, sizeof a) < 0) {
         fprintf(stderr, "purrkey: daemon not running (%s)\n", strerror(errno));
@@ -293,6 +339,8 @@ int client_main(int argc, char **argv) {
     ssize_t n;
     cat_tune_t t[64];
 
+    if (!strcmp(cmd, "prompt"))
+        return prompt_cmd(argc, argv);
     if (!strcmp(cmd, "tune") && argc == 1) {
         int c = tunes(t);
         if (c < 0)

@@ -1,0 +1,121 @@
+#include "prompt.h"
+
+#include "cat.h"
+#include "proto.h"
+#include "pico/time.h"
+
+#define HOLD_US 800000
+#define DOUBLE_US 300000
+#define QMAX 4
+
+typedef struct {
+    uint16_t id;
+    uint8_t kind;
+    float timeout;
+    prompt_cb cb;
+    void *u;
+} entry_t;
+
+static entry_t q[QMAX];
+static int qn;
+static uint64_t shown_at, down_at, up_at;
+static bool was_down, armed = true, live;
+static int clicks;
+static prompt_view_t view;
+
+const prompt_view_t *prompt_view(void) { return &view; }
+
+static void show(uint64_t now, bool down) {
+    live = qn > 0;
+    if (!live)
+        return;
+    shown_at = now;
+    armed = !down;
+    clicks = 0;
+    anim_prompt(q[0].kind);
+}
+
+static void finish(int i, uint8_t r, bool down) {
+    entry_t e = q[i];
+    for (int k = i; k < qn - 1; k++)
+        q[k] = q[k + 1];
+    qn--;
+    if (i == 0) {
+        anim_prompt_done(r);
+        live = false;
+        armed = !down;
+    }
+    if (e.cb)
+        e.cb(e.id, r, e.u);
+}
+
+bool prompt_open(uint16_t id, uint8_t kind, float timeout, prompt_cb cb, void *u) {
+    if (qn == QMAX) {
+        if (cb)
+            cb(id, PR_BUSY, u);
+        return false;
+    }
+    q[qn++] = (entry_t){id, kind, timeout, cb, u};
+    return true;
+}
+
+void prompt_cancel(uint16_t id) {
+    for (int i = 0; i < qn; i++)
+        if (q[i].id == id) {
+            finish(i, PR_CANCEL, was_down);
+            return;
+        }
+}
+
+void input_step(bool down) {
+    uint64_t now = time_us_64();
+    bool press = down && !was_down, release = !down && was_down;
+    was_down = down;
+
+    if (!live && qn)
+        show(now, down);
+
+    if (live) {
+        float left = 1 - (now - shown_at) / (q[0].timeout * 1e6f);
+        if (!armed && !down)
+            armed = true;
+        else if (armed && press)
+            down_at = now;
+        else if (armed && down && now - down_at >= HOLD_US)
+            finish(0, PR_DECLINE, true);
+        else if (armed && release)
+            finish(0, PR_APPROVE, false);
+        else if (left <= 0)
+            finish(0, PR_TIMEOUT, down);
+        if (live) {
+            view.kind = q[0].kind;
+            view.left = left;
+            view.hold = armed && down ? (now - down_at) / (float)HOLD_US : 0;
+        } else {
+            view.kind = 0;
+            view.hold = 0;
+        }
+        view.press = down;
+        return;
+    }
+
+    view.kind = 0;
+    view.hold = 0;
+    view.press = down;
+    if (!armed) {
+        if (!down)
+            armed = true;
+        return;
+    }
+    if (release) {
+        up_at = now;
+        if (++clicks == 2) {
+            clicks = 0;
+            anim_double();
+        }
+    }
+    if (clicks == 1 && !down && now - up_at >= DOUBLE_US) {
+        clicks = 0;
+        anim_pet();
+    }
+}

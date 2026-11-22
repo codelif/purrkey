@@ -7,6 +7,7 @@
 #include "pico/stdio/driver.h"
 #include "pico/stdio_usb.h"
 #include "pico/stdlib.h"
+#include "prompt.h"
 #include "tune.h"
 
 cat_state_t link_state;
@@ -48,6 +49,11 @@ static void send_all(void) {
         send_tune(i);
 }
 
+static void host_done(uint16_t id, uint8_t r, void *u) {
+    cat_prompt_done_t d = {id, r};
+    link_send(P_PROMPT_DONE, &d, sizeof d);
+}
+
 static void dispatch(const uint8_t *p, size_t n) {
     if (!n)
         return;
@@ -74,6 +80,20 @@ static void dispatch(const uint8_t *p, size_t n) {
         break;
     case P_TUNE_SAVE:
         link_log(tune_save() ? "tunables saved" : "tunable save failed");
+        break;
+    case P_PROMPT:
+        if (n == sizeof(cat_prompt_t)) {
+            cat_prompt_t q;
+            memcpy(&q, d, n);
+            prompt_open(q.id, q.kind, q.timeout_ds / 10.f, host_done, NULL);
+        }
+        break;
+    case P_PROMPT_CANCEL:
+        if (n == sizeof(uint16_t)) {
+            uint16_t id;
+            memcpy(&id, d, n);
+            prompt_cancel(id);
+        }
         break;
     case P_TUNE_RESET:
         tune_reset();

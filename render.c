@@ -33,6 +33,8 @@ static void run(uint16_t *f, int y, int xa, int xb, uint16_t c, float alpha) {
     }
 }
 
+uint16_t r_mix(uint16_t a, uint16_t b, float t) { return blend(a, b, (int)(clampf(t, 0, 1) * 256)); }
+
 void r_clear(uint16_t *f, uint16_t c) {
     uint32_t v = c | (uint32_t)c << 16, *p = (uint32_t *)f;
     for (int i = 0; i < NAT_W * NAT_H / 2; i++)

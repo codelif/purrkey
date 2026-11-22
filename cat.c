@@ -4,6 +4,7 @@
 #include "link.h"
 #include "pico/rand.h"
 #include "pico/stdlib.h"
+#include "prompt.h"
 #include "tune.h"
 
 #define SYNC_LINE 280
@@ -18,7 +19,6 @@ int main(void) {
     lcd_backlight(anim_backlight());
 
     int back = 0;
-    bool held = false;
     while (true) {
         draw_cat(fb[back], anim_pose());
         lcd_sync(SYNC_LINE);
@@ -26,11 +26,7 @@ int main(void) {
         lcd_backlight(anim_backlight() + 0.5f);
         back ^= 1;
 
-        bool down = bootsel_down();
-        if (down && !held)
-            anim_pet();
-        held = down;
-
+        input_step(bootsel_down());
         link_poll();
         lcd_flip((link_state.have & H_FLIP) && link_state.flip);
         anim_step();

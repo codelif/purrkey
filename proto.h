@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PROTO_VERSION 3
+#define PROTO_VERSION 4
 
 #define THEME_NAMES "mocha", "latte", "ginger", "midnight", "frappe", "siamese"
 #define THEME_COUNT 6
@@ -16,10 +16,16 @@ enum {
     P_TUNE_SAVE = 0x21,
     P_TUNE_RESET = 0x22,
     P_TUNE_LIST = 0x23,
+    P_PROMPT = 0x30,
+    P_PROMPT_CANCEL = 0x31,
     P_LOG = 0x80,
     P_INFO = 0x81,
     P_TUNE_ITEM = 0x82,
+    P_PROMPT_DONE = 0x83,
 };
+
+enum { PK_PASSKEY = 1, PK_GPG, PK_TOTP };
+enum { PR_APPROVE = 1, PR_DECLINE, PR_TIMEOUT, PR_CANCEL, PR_BUSY };
 
 enum {
     H_VOLUME = 1 << 0,
@@ -66,6 +72,17 @@ typedef struct __attribute__((packed)) {
     uint8_t id;
     float value;
 } cat_tune_set_t;
+
+typedef struct __attribute__((packed)) {
+    uint16_t id;
+    uint8_t kind;
+    uint16_t timeout_ds;
+} cat_prompt_t;
+
+typedef struct __attribute__((packed)) {
+    uint16_t id;
+    uint8_t result;
+} cat_prompt_done_t;
 
 static inline size_t cobs_encode(const uint8_t *in, size_t n, uint8_t *out) {
     size_t o = 1, code_at = 0;

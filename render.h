@@ -18,6 +18,7 @@ typedef struct {
     float hw;
 } poly_t;
 
+uint16_t r_mix(uint16_t a, uint16_t b, float t);
 void r_clear(uint16_t *f, uint16_t c);
 void r_ellipse(uint16_t *f, const ell_t *e, const ell_t *clip, uint16_t c, float alpha);
 void r_ell_fill(uint16_t *f, const ell_t *e, float grow, const ell_t *clip, float ly, uint16_t c, float alpha);

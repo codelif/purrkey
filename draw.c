@@ -1,6 +1,7 @@
 #include <math.h>
 
 #include "cat.h"
+#include "proto.h"
 #include "render.h"
 #include "theme.h"
 
@@ -175,6 +176,69 @@ static void note(uint16_t *f, float x, float y, float s, float alpha) {
     line(f, x + 3 * s, y - 12 * s, x + 7 * s, y - 8 * s, 0.7f, pal[K_NOTE], alpha);
 }
 
+static void key_icon(uint16_t *f, float x, float y, uint16_t c, float a) {
+    float ca = cosf(-0.6f), sa = sinf(-0.6f);
+#define R(lx, ly, ox, oy) (ox = x + (lx) * ca - (ly) * sa, oy = y + (lx) * sa + (ly) * ca)
+    poly_t ring = {.n = 12, .hw = 1.4f};
+    for (int k = 0; k < 12; k++) {
+        float u = k * 2 * PI / 11;
+        R(-6 + 4.2f * cosf(u), 4.2f * sinf(u), ring.p[k][0], ring.p[k][1]);
+    }
+    r_stroke(f, &ring, c, a);
+    poly_t shaft = {.n = 2, .hw = 1.4f};
+    R(-1.8f, 0, shaft.p[0][0], shaft.p[0][1]);
+    R(10, 0, shaft.p[1][0], shaft.p[1][1]);
+    r_stroke(f, &shaft, c, a);
+    for (int k = 0; k < 2; k++) {
+        poly_t tooth = {.n = 2, .hw = 1.2f};
+        R(5.5f + k * 3.5f, 0, tooth.p[0][0], tooth.p[0][1]);
+        R(5.5f + k * 3.5f, 3.6f - k, tooth.p[1][0], tooth.p[1][1]);
+        r_stroke(f, &tooth, c, a);
+    }
+#undef R
+}
+
+static void pen_icon(uint16_t *f, float x, float y, uint16_t c, float a) {
+    line(f, x + 7, y - 9, x - 1, y - 1, 2.4f, c, a);
+    tri_t nib = {{x - 2.8f, y - 2.6f, x + 0.6f, y + 0.8f, x - 4.6f, y + 2.6f}};
+    r_tri_init(&nib, 0.5f);
+    r_triangle(f, &nib, NULL, c);
+    poly_t sq = {.n = 9, .hw = 0.8f};
+    for (int k = 0; k < 9; k++) {
+        float u = k / 8.f;
+        sq.p[k][0] = x - 9 + 18 * u;
+        sq.p[k][1] = y + 7 + 1.8f * sinf(u * 3 * PI);
+    }
+    r_stroke(f, &sq, c, a * 0.8f);
+}
+
+static void prompt(uint16_t *f) {
+    if (P->bar > 0.01f) {
+        float x0 = 36, w = 168, y = 7, l = clampf(P->bar_left, 0, 1);
+        uint16_t c = P->res == PR_APPROVE ? pal[K_LEAF] : P->res == PR_DECLINE ? pal[K_CAM]
+                                                                              : r_mix(pal[K_METER], pal[K_CAM], P->bar_tint);
+        line(f, x0, y, x0 + w, y, 2.5f, pal[K_TRACK], P->bar);
+        if (l > 0.005f)
+            line(f, x0, y, x0 + w * l, y, 2.5f, c, P->bar);
+    }
+    if (P->icon > 0.01f) {
+        float x = 204, y = 36 + P->icon_dy;
+        uint16_t c = r_mix(pal[K_METER], pal[K_TRACK], P->icon_grey);
+        if (P->icon_kind == PK_GPG)
+            pen_icon(f, x, y, c, P->icon);
+        else
+            key_icon(f, x, y, c, P->icon);
+    }
+    if (P->check > 0.01f) {
+        poly_t ck = {.n = 3, .hw = 1.8f};
+        float x = 204, y = 30;
+        ck.p[0][0] = x - 6, ck.p[0][1] = y;
+        ck.p[1][0] = x - 1.5f, ck.p[1][1] = y + 5;
+        ck.p[2][0] = x + 7, ck.p[2][1] = y - 6;
+        r_stroke(f, &ck, pal[K_LEAF], P->check);
+    }
+}
+
 static void overlays(uint16_t *f) {
     for (int i = 0; i < NPART; i++) {
         const part_t *n = &P->notes[i];
@@ -191,14 +255,16 @@ static void overlays(uint16_t *f) {
         zee(f, z->x + 22 * k + 3 * sinf(z->age * 2.5f), z->y - 30 * k, 0.6f + 0.6f * k, a);
     }
 
-    if (P->meter > 0.01f) {
+    float ma = P->meter * (1 - P->bar);
+    if (ma > 0.01f) {
         float v = clampf(P->meter_v, 0, 1.5f), w = 76, x0 = 120 - w / 2, y = 9;
-        line(f, x0, y, x0 + w * fmaxf(v, 1), y, 3, pal[K_TRACK], P->meter);
+        line(f, x0, y, x0 + w * fmaxf(v, 1), y, 3, pal[K_TRACK], ma);
         if (v > 0.005f)
-            line(f, x0, y, x0 + w * fminf(v, 1), y, 3, pal[K_METER], P->meter);
+            line(f, x0, y, x0 + w * fminf(v, 1), y, 3, pal[K_METER], ma);
         if (v > 1.005f)
-            line(f, x0 + w, y, x0 + w * v, y, 3, pal[K_OVER], P->meter);
+            line(f, x0 + w, y, x0 + w * v, y, 3, pal[K_OVER], ma);
     }
+    prompt(f);
 
     dot(f, 225, 12, 4, pal[K_DOT], P->dot);
     dot(f, 14, 12, 3.5f, pal[K_MIC], P->mic);

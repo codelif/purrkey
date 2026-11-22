@@ -4,6 +4,7 @@
 #include "cat.h"
 #include "gfx.h"
 #include "link.h"
+#include "prompt.h"
 #include "theme.h"
 #include "tune.h"
 
@@ -56,6 +57,9 @@ static int beat_n, tap_queue, tap_side;
 static float tap_cool, tap_t[2] = {9, 9};
 static float puff, sleep_amt, flat, perk, arm[2], happy, sweat_t = -1, sweat_next, zzz_next, pant;
 static bool was_asleep;
+static bool prompt_on;
+static uint8_t res;
+static float prompt_amt, press_amt, res_t = 9, look_t, last_left = 1, twitch_next;
 
 void anim_init(uint32_t seed) {
     rng = seed | 1;
@@ -70,6 +74,40 @@ void anim_pet(void) {
     happy_t = 1.6f;
     if (sleep_amt > 0.5f)
         sleep_amt = 0.4f;
+}
+
+void anim_double(void) {
+    ear_t[0] = ear_t[1] = 0;
+    wh_t = 0;
+}
+
+void anim_prompt(uint8_t kind) {
+    prompt_on = true;
+    P.icon_kind = kind;
+    res = 0;
+    res_t = 9;
+    look_t = 0;
+    head_v -= 80;
+    ear_t[0] = ear_t[1] = 0;
+    wh_t = 0;
+    if (sleep_amt > 0.4f)
+        sleep_amt = 0.4f;
+}
+
+void anim_prompt_done(uint8_t r) {
+    prompt_on = false;
+    res = r;
+    res_t = 0;
+    if (r == PR_APPROVE) {
+        happy_t = 1.4f;
+        head_v -= 110;
+    } else if (r == PR_DECLINE) {
+        shake_t = 0;
+        flinch_t = 0;
+    } else if (r == PR_TIMEOUT) {
+        blink_t = 0;
+        blink_slow = true;
+    }
 }
 
 static void start_blink(bool slow) {
@@ -212,7 +250,7 @@ static void react(void) {
     bool hot = temp >= T(HOT);
     pant = approach(pant, temp >= T(PANT) && !asleep ? 1 : 0, 3);
 
-    bool sleep = (h & H_IDLE) && (s->idle || s->suspend) && happy_t <= 0;
+    bool sleep = (h & H_IDLE) && (s->idle || s->suspend) && happy_t <= 0 && !prompt_on;
     sleep_amt = approach(sleep_amt, sleep ? 1 : 0, sleep ? 1.2f : 3);
     if (was_asleep && sleep_amt < 0.5f) {
         yawn_t = 0;
@@ -226,9 +264,25 @@ static void react(void) {
     bool question = playing && muted && !asleep;
     P.question = approach(P.question, question ? 1 : 0, 6);
 
+    const prompt_view_t *pv = prompt_view();
+    prompt_amt = approach(prompt_amt, prompt_on ? 1 : 0, prompt_on ? 12 : 5);
+    press_amt = approach(press_amt, pv->press, pv->press ? 30 : 14);
+    float hold = clampf(pv->hold, 0, 1);
+    bool hurry = prompt_on && pv->left < 0.25f;
+    if (prompt_on) {
+        last_left = clampf(pv->left, 0, 1);
+        perk_hold = fmaxf(perk_hold, 0.1f);
+        look_t += DT;
+        if (hurry && t >= twitch_next) {
+            ear_t[xs(&rng) & 1] = 0;
+            twitch_next = t + range(0.35f, 0.7f);
+        }
+    }
+
     float flinch = pulse(flinch_t, 0.06f, 0.12f, 0.35f) * T(FLINCH);
     float flat_target = fmaxf(muted ? 1 : 0, fmaxf(flinch * 0.7f, sleep_amt * 0.3f));
     flat_target = fmaxf(flat_target, fmaxf(happy * 0.2f, P.unplug * 0.5f));
+    flat_target = fmaxf(flat_target, hold * 0.75f);
     flat = approach(flat, flat_target, 9);
     perk = approach(perk, perk_hold > 0 ? 1 : 0, perk_hold > 0 ? 16 : 4);
     squint = approach(squint, squint_hold > 0 ? 1 : 0, squint_hold > 0 ? 16 : 5);
@@ -262,7 +316,9 @@ static void react(void) {
         }
     }
 
-    pupil = approach(pupil, 1 + ((h & H_BRIGHT) ? T(PUPIL_DIM) * (1 - s->bright / 100.f) : 0) + perf * 0.15f, 6);
+    pupil = approach(pupil, 1 + ((h & H_BRIGHT) ? T(PUPIL_DIM) * (1 - s->bright / 100.f) : 0) + perf * 0.15f +
+                                (prompt_on ? 0.45f - hold * 0.5f - (hurry ? 0.25f : 0) : 0),
+                     6);
     P.pupil_w = pupil - flinch * 0.3f;
     P.sweat = sweat_t;
 
@@ -271,6 +327,12 @@ static void react(void) {
         g = ws_dir;
     else if (cursor_t < T(CURSOR_HOLD))
         g = clampf(cur_gx, -1, 1), gy = clampf(cur_gy, -1, 1);
+    if (prompt_on) {
+        float per = hurry ? 0.55f : 1.3f;
+        bool at_icon = fmodf(look_t, 2 * per) < per;
+        g = at_icon ? 0.85f : 0;
+        gy = at_icon ? -0.75f : 0;
+    }
     if (asleep)
         g = 0, gy = 0;
     spring(&P.gaze_x, &gaze_v, g, 18, 0.9f);
@@ -283,6 +345,7 @@ static void react(void) {
     lid = fmaxf(lid, saver * 0.2f);
     lid = fmaxf(lid, arm[0] * arm[1] * 0.5f);
     lid = fmaxf(lid, sleep_amt);
+    lid = fmaxf(lid, hold * 0.35f);
     float m = pulse(yawn_t, 0.5f, 0.9f, 0.5f);
     lid = fmaxf(lid, clampf(m * 1.2f, 0, 1));
     happy = approach(happy, happy_t > 0 ? 1 : 0, 10);
@@ -290,13 +353,14 @@ static void react(void) {
     float breath = sinf(t * 2 * PI / (3.8f + sleep_amt * 1.6f + saver * 1.2f - perf * 0.8f));
     float s_amt = clampf(-head_v * 0.0006f, -0.12f, 0.12f);
     puff = approach(puff, hot ? 0.035f : 0, 2);
-    P.sy = 1 + s_amt + (0.008f + 0.006f * sleep_amt) * breath + puff;
-    P.sx = 1 - 0.7f * s_amt + puff;
+    P.sy = (1 + s_amt + (0.008f + 0.006f * sleep_amt) * breath + puff) * (1 - 0.09f * press_amt);
+    P.sx = (1 - 0.7f * s_amt + puff) * (1 + 0.06f * press_amt);
 
     float purr = happy * 0.9f * sinf(t * 58);
     float shake = expf(-shake_t * 4.5f) * sinf(shake_t * 46);
     P.hx = 120 + P.gaze_x * 3 + purr + shake * 3;
-    P.hy = HEAD_Y + head_y - m * 3 + (0.5f + sleep_amt) * breath + bob + flinch * 5 + P.unplug * 3 + sleep_amt * T(SINK);
+    P.hy = HEAD_Y + head_y - m * 3 + (0.5f + sleep_amt) * breath + bob + flinch * 5 + P.unplug * 3 + sleep_amt * T(SINK) +
+           press_amt * 6;
     P.face = P.gaze_x * 5;
     P.tilt = approach(P.tilt, P.question * 0.16f + (ws_t > 0 ? ws_dir * 0.05f : 0), 6) + shake * 0.012f;
 
@@ -317,7 +381,7 @@ static void react(void) {
     for (int i = 0; i < 2; i++) {
         float sg = i ? 1 : -1;
         P.paw_x[i] = 120 + sg * 36 + P.gaze_x * 2;
-        P.paw_y[i] = 131 + paw_y - 7 * T(TAP_AMP) * pulse(tap_t[i], 0.05f, 0.f, 0.09f) + sleep_amt * 3;
+        P.paw_y[i] = 131 + paw_y - 7 * T(TAP_AMP) * pulse(tap_t[i], 0.05f, 0.f, 0.09f) + sleep_amt * 3 + press_amt * 3;
         P.arm[i] = arm[i];
     }
 
@@ -325,6 +389,38 @@ static void react(void) {
     P.whisker = 0.10f * expf(-wh_t * 5) * sinf(wh_t * 38) + m * 0.12f + shimmer + pant * 0.05f;
 
     P.bolt = pulse(bolt_t, 0.1f, 1.6f, 0.4f);
+
+    float bob_i = 1.5f * sinf(t * 3.2f);
+    P.res = res;
+    P.check = 0;
+    P.icon_grey = 0;
+    if (prompt_on || res_t > 1.2f) {
+        P.bar = prompt_amt;
+        P.bar_left = last_left;
+        P.bar_tint = hold;
+        P.icon = prompt_amt;
+        P.icon_dy = bob_i;
+    } else if (res == PR_APPROVE) {
+        float k = clampf(res_t / 0.6f, 0, 1);
+        P.bar = pulse(res_t, 0.01f, 0.3f, 0.45f);
+        P.bar_left = last_left + (1 - last_left) * ease_io(res_t / 0.2f);
+        P.icon = 1 - k;
+        P.icon_dy = bob_i - 18 * ease_io(k);
+        P.check = pulse(res_t, 0.08f, 0.4f, 0.4f);
+    } else if (res == PR_DECLINE) {
+        float k = clampf(res_t / 0.6f, 0, 1);
+        P.bar = pulse(res_t, 0.01f, 0.25f, 0.4f);
+        P.bar_left = last_left * (1 - ease_io(res_t / 0.3f));
+        P.icon = 1 - k;
+        P.icon_dy = bob_i + 20 * k * k;
+    } else {
+        float k = clampf(res_t / 0.9f, 0, 1);
+        P.bar = prompt_amt;
+        P.bar_left = res == PR_TIMEOUT ? 0 : last_left;
+        P.icon = 1 - k;
+        P.icon_dy = bob_i + 4 * k;
+        P.icon_grey = res == PR_TIMEOUT ? clampf(res_t / 0.25f, 0, 1) : 0;
+    }
 
     if (sleep_amt > 0.6f && t >= zzz_next) {
         spawn(P.z, 168, P.hy - 52, 2.6f, 1);
@@ -413,6 +509,7 @@ void anim_step(void) {
     unplug_t += DT;
     power_t += DT;
     shake_t += DT;
+    res_t += DT;
     if (theme_step(DT)) {
         shake_t = 0;
         head_v -= 50;
