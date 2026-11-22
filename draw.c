@@ -217,6 +217,60 @@ static void key_icon(uint16_t *f, float x, float y, uint16_t c, float a) {
 #undef R
 }
 
+static void warn_icon(uint16_t *f, float x, float y, uint16_t c, float a) {
+    poly_t t = {.n = 4, .hw = 1.4f};
+    float v[4][2] = {{0, -9}, {9, 7}, {-9, 7}, {0, -9}};
+    for (int k = 0; k < 4; k++)
+        t.p[k][0] = x + v[k][0], t.p[k][1] = y + v[k][1];
+    r_stroke(f, &t, c, a);
+    line(f, x, y - 3, x, y + 1.5f, 1.3f, c, a);
+    dot(f, x, y + 4.4f, 1.3f, c, a);
+}
+
+static void export_icon(uint16_t *f, float x, float y, uint16_t c, float a) {
+    poly_t b = {.n = 4, .hw = 1.4f};
+    float v[4][2] = {{-8, -1}, {-8, 8}, {8, 8}, {8, -1}};
+    for (int k = 0; k < 4; k++)
+        b.p[k][0] = x + v[k][0], b.p[k][1] = y + v[k][1];
+    r_stroke(f, &b, c, a);
+    line(f, x, y + 3, x, y - 9, 1.4f, c, a);
+    poly_t h = {.n = 3, .hw = 1.4f};
+    h.p[0][0] = x - 4, h.p[0][1] = y - 5;
+    h.p[1][0] = x, h.p[1][1] = y - 9;
+    h.p[2][0] = x + 4, h.p[2][1] = y - 5;
+    r_stroke(f, &h, c, a);
+}
+
+static void import_icon(uint16_t *f, float x, float y, uint16_t c, float a) {
+    poly_t b = {.n = 4, .hw = 1.4f};
+    float v[4][2] = {{-8, -1}, {-8, 8}, {8, 8}, {8, -1}};
+    for (int k = 0; k < 4; k++)
+        b.p[k][0] = x + v[k][0], b.p[k][1] = y + v[k][1];
+    r_stroke(f, &b, c, a);
+    line(f, x, y - 9, x, y + 3, 1.4f, c, a);
+    poly_t h = {.n = 3, .hw = 1.4f};
+    h.p[0][0] = x - 4, h.p[0][1] = y - 1;
+    h.p[1][0] = x, h.p[1][1] = y + 3;
+    h.p[2][0] = x + 4, h.p[2][1] = y - 1;
+    r_stroke(f, &h, c, a);
+}
+
+static void trash_icon(uint16_t *f, float x, float y, uint16_t c, float a) {
+    line(f, x - 8, y - 6, x + 8, y - 6, 1.4f, c, a);
+    poly_t hd = {.n = 4, .hw = 1.1f};
+    float hv[4][2] = {{-3, -6}, {-3, -9}, {3, -9}, {3, -6}};
+    for (int k = 0; k < 4; k++)
+        hd.p[k][0] = x + hv[k][0], hd.p[k][1] = y + hv[k][1];
+    r_stroke(f, &hd, c, a);
+    poly_t can = {.n = 4, .hw = 1.4f};
+    float cv[4][2] = {{-6, -6}, {-5, 9}, {5, 9}, {6, -6}};
+    for (int k = 0; k < 4; k++)
+        can.p[k][0] = x + cv[k][0], can.p[k][1] = y + cv[k][1];
+    r_stroke(f, &can, c, a);
+    line(f, x - 2, y - 2, x - 2, y + 5.5f, 1, c, a);
+    line(f, x + 2, y - 2, x + 2, y + 5.5f, 1, c, a);
+}
+
 static void pen_icon(uint16_t *f, float x, float y, uint16_t c, float a) {
     line(f, x + 7, y - 9, x - 1, y - 1, 2.4f, c, a);
     tri_t nib = {{x - 2.8f, y - 2.6f, x + 0.6f, y + 0.8f, x - 4.6f, y + 2.6f}};
@@ -237,14 +291,29 @@ static void prompt(uint16_t *f) {
         uint16_t c = P->res == PR_APPROVE ? pal[K_LEAF] : P->res == PR_DECLINE ? pal[K_CAM]
                                                                               : r_mix(pal[K_METER], pal[K_CAM], P->bar_tint);
         line(f, x0, y, x0 + w, y, 2.5f, pal[K_TRACK], P->bar);
-        if (l > 0.005f)
-            line(f, x0, y, x0 + w * l, y, 2.5f, c, P->bar);
+        if (P->bar_shim > 0.01f) {
+            float a = P->bar_shim * P->bar, sw = 0.3f, cx = -sw / 2 + P->shim_x * (1 + sw);
+            line(f, x0, y, x0 + w, y, 2.5f, c, a * 0.25f);
+            float s0 = clampf(cx - sw / 2, 0, 1), s1 = clampf(cx + sw / 2, 0, 1);
+            if (s1 - s0 > 0.01f)
+                line(f, x0 + w * s0, y, x0 + w * s1, y, 2.5f, c, a);
+        }
+        if (l > 0.005f && P->bar_shim < 0.99f)
+            line(f, x0, y, x0 + w * l, y, 2.5f, c, P->bar * (1 - P->bar_shim));
     }
     if (P->icon > 0.01f) {
         float x = 204, y = 36 + P->icon_dy;
         uint16_t c = r_mix(pal[K_METER], pal[K_TRACK], P->icon_grey);
         if (P->icon_kind == PK_GPG)
             pen_icon(f, x, y, c, P->icon);
+        else if (P->icon_kind == PK_RESET)
+            warn_icon(f, x, y, r_mix(c, pal[K_CAM], 1 - P->icon_grey), P->icon);
+        else if (P->icon_kind == PK_EXPORT)
+            export_icon(f, x, y, c, P->icon);
+        else if (P->icon_kind == PK_IMPORT)
+            import_icon(f, x, y, r_mix(c, pal[K_CAM], 1 - P->icon_grey), P->icon);
+        else if (P->icon_kind == PK_DELETE)
+            trash_icon(f, x, y, c, P->icon);
         else
             key_icon(f, x, y, c, P->icon);
     }

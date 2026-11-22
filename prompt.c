@@ -12,6 +12,8 @@ typedef struct {
     uint16_t id;
     uint8_t kind;
     float timeout;
+    uint32_t hold_us;
+    bool hold_ok;
     prompt_cb cb;
     void *u;
 } entry_t;
@@ -49,14 +51,22 @@ static void finish(int i, uint8_t r, bool down) {
         e.cb(e.id, r, e.u);
 }
 
-bool prompt_open(uint16_t id, uint8_t kind, float timeout, prompt_cb cb, void *u) {
+static bool add(entry_t e) {
     if (qn == QMAX) {
-        if (cb)
-            cb(id, PR_BUSY, u);
+        if (e.cb)
+            e.cb(e.id, PR_BUSY, e.u);
         return false;
     }
-    q[qn++] = (entry_t){id, kind, timeout, cb, u};
+    q[qn++] = e;
     return true;
+}
+
+bool prompt_open(uint16_t id, uint8_t kind, float timeout, prompt_cb cb, void *u) {
+    return add((entry_t){id, kind, timeout, HOLD_US, false, cb, u});
+}
+
+bool prompt_open_hold(uint16_t id, uint8_t kind, float timeout, uint32_t hold_ms, prompt_cb cb, void *u) {
+    return add((entry_t){id, kind, timeout, hold_ms * 1000, true, cb, u});
 }
 
 void prompt_cancel(uint16_t id) {
@@ -76,21 +86,26 @@ void input_step(bool down) {
         show(now, down);
 
     if (live) {
-        float left = 1 - (now - shown_at) / (q[0].timeout * 1e6f);
+        entry_t *e = &q[0];
+        bool indef = e->timeout <= 0, ok = e->hold_ok;
+        uint32_t hold_us = e->hold_us;
+        float left = indef ? 1 : 1 - (now - shown_at) / (e->timeout * 1e6f);
         if (!armed && !down)
             armed = true;
         else if (armed && press)
             down_at = now;
-        else if (armed && down && now - down_at >= HOLD_US)
-            finish(0, PR_DECLINE, true);
+        else if (armed && down && now - down_at >= hold_us)
+            finish(0, ok ? PR_APPROVE : PR_DECLINE, true);
         else if (armed && release)
-            finish(0, PR_APPROVE, false);
+            finish(0, ok ? PR_DECLINE : PR_APPROVE, false);
         else if (left <= 0)
             finish(0, PR_TIMEOUT, down);
         if (live) {
             view.kind = q[0].kind;
+            view.indef = indef;
+            view.hold_ok = ok;
             view.left = left;
-            view.hold = armed && down ? (now - down_at) / (float)HOLD_US : 0;
+            view.hold = armed && down ? (now - down_at) / (float)hold_us : 0;
         } else {
             view.kind = 0;
             view.hold = 0;

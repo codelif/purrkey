@@ -19,7 +19,7 @@ typedef struct {
     float paw_x[2], paw_y[2], arm[2];
     float whisker, blush;
     float meter, meter_v, dot, mic, cam, bolt, unplug, unplug_k, leaf, flame, glyph_k, question, sweat;
-    float bar, bar_left, bar_tint, icon, icon_dy, icon_grey, check;
+    float bar, bar_left, bar_tint, bar_shim, shim_x, icon, icon_dy, icon_grey, check;
     uint8_t icon_kind, res;
     part_t notes[NPART], z[NPART];
 } pose_t;

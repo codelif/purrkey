@@ -59,6 +59,7 @@ static float puff, sleep_amt, flat, perk, arm[2], happy, sweat_t = -1, sweat_nex
 static bool was_asleep;
 static bool prompt_on;
 static uint8_t res;
+static bool last_indef;
 static float prompt_amt, press_amt, res_t = 9, look_t, last_left = 1, twitch_next;
 
 void anim_init(uint32_t seed) {
@@ -268,9 +269,10 @@ static void react(void) {
     prompt_amt = approach(prompt_amt, prompt_on ? 1 : 0, prompt_on ? 12 : 5);
     press_amt = approach(press_amt, pv->press, pv->press ? 30 : 14);
     float hold = clampf(pv->hold, 0, 1);
-    bool hurry = prompt_on && pv->left < 0.25f;
+    bool hurry = prompt_on && !pv->indef && pv->left < 0.25f;
     if (prompt_on) {
         last_left = clampf(pv->left, 0, 1);
+        last_indef = pv->indef || pv->hold_ok;
         perk_hold = fmaxf(perk_hold, 0.1f);
         look_t += DT;
         if (hurry && t >= twitch_next) {
@@ -394,16 +396,20 @@ static void react(void) {
     P.res = res;
     P.check = 0;
     P.icon_grey = 0;
+    P.bar_shim = 0;
+    P.shim_x = 0.5f - 0.5f * cosf(t * 2 * PI / 1.8f);
     if (prompt_on || res_t > 1.2f) {
         P.bar = prompt_amt;
-        P.bar_left = last_left;
-        P.bar_tint = hold;
+        P.bar_left = pv->hold_ok ? hold : last_left;
+        P.bar_tint = pv->hold_ok ? (P.icon_kind == PK_RESET || P.icon_kind == PK_IMPORT) : hold;
+        P.bar_shim = pv->indef || pv->hold_ok ? 1 - clampf(hold * 4, 0, 1) : 0;
         P.icon = prompt_amt;
         P.icon_dy = bob_i;
     } else if (res == PR_APPROVE) {
         float k = clampf(res_t / 0.6f, 0, 1);
         P.bar = pulse(res_t, 0.01f, 0.3f, 0.45f);
         P.bar_left = last_left + (1 - last_left) * ease_io(res_t / 0.2f);
+        P.bar_tint = 0;
         P.icon = 1 - k;
         P.icon_dy = bob_i - 18 * ease_io(k);
         P.check = pulse(res_t, 0.08f, 0.4f, 0.4f);
@@ -417,6 +423,7 @@ static void react(void) {
         float k = clampf(res_t / 0.9f, 0, 1);
         P.bar = prompt_amt;
         P.bar_left = res == PR_TIMEOUT ? 0 : last_left;
+        P.bar_shim = last_indef;
         P.icon = 1 - k;
         P.icon_dy = bob_i + 4 * k;
         P.icon_grey = res == PR_TIMEOUT ? clampf(res_t / 0.25f, 0, 1) : 0;
