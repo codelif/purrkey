@@ -1,7 +1,10 @@
 #include "bootsel.h"
 #include "cat.h"
+#include "ctap.h"
+#include "hid.h"
 #include "lcd.h"
 #include "link.h"
+#include "pico/multicore.h"
 #include "pico/rand.h"
 #include "pico/stdlib.h"
 #include "prompt.h"
@@ -10,10 +13,14 @@
 #define SYNC_LINE 280
 
 static uint16_t fb[2][NAT_W * NAT_H];
+static uint32_t core1_stack[4096];
 
 int main(void) {
+    bootsel_init();
+    hid_init();
     stdio_init_all();
     tune_load();
+    multicore_launch_core1_with_stack(ctap_core1, core1_stack, sizeof core1_stack);
     lcd_init();
     anim_init(get_rand_32());
     lcd_backlight(anim_backlight());
@@ -28,6 +35,7 @@ int main(void) {
 
         input_step(bootsel_down());
         link_poll();
+        ctap_ui();
         lcd_flip((link_state.have & H_FLIP) && link_state.flip);
         anim_step();
     }
