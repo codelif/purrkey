@@ -202,7 +202,7 @@ static void react(void) {
     }
 
     if ((h & H_WORKSPACE) && (hp & H_WORKSPACE) && s->workspace != prev.workspace) {
-        ws_dir = s->workspace > prev.workspace ? 1 : -1;
+        ws_dir = s->ws_dir ? s->ws_dir : s->workspace > prev.workspace ? 1 : -1;
         ws_t = T(WS_HOLD);
     }
 

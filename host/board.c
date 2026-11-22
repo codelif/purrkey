@@ -407,10 +407,10 @@ int client_main(int argc, char **argv) {
         memcpy(&s, b + 1, sizeof s);
         printf("have %03x\nvolume %u muted %u\nbright %u\nplaying %u level %u beats %u beat_ms %u\nkeys %u\n"
                "workspace %d\ncursor %u %u\nnotes %u open %u\nbattery %u charging %u\ntemp %u\n"
-               "idle %u suspend %u\nmic %u cam %u\npower %u\nflip %u\n",
+               "idle %u suspend %u\nmic %u cam %u\npower %u\nflip %u\nws_dir %d\n",
                s.have, s.volume, s.muted, s.bright, s.playing, s.level, s.beats, s.beat_ms, s.keys, s.workspace,
                s.cur_x, s.cur_y, s.notes, s.notes_open, s.battery, s.charging, s.temp, s.idle, s.suspend, s.mic,
-               s.cam, s.power, s.flip);
+               s.cam, s.power, s.flip, s.ws_dir);
     } else if (!strcmp(cmd, "log")) {
         while ((n = crecv(b, sizeof b, 0)) > 0)
             if (b[0] == P_LOG)

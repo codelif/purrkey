@@ -14,6 +14,8 @@ static char line[512];
 static size_t line_n;
 static double box[4] = {0, 0, 1, 1};
 static int last_x = -1, last_y = -1;
+static double mon_cx[16];
+static int cur_mon = -1;
 
 static int hconnect(const char *sock) {
     int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -64,10 +66,12 @@ static void monitors(void) {
             save = *end, *end = 0;
         double w = num_after(m, "\"width\":"), h = num_after(m, "\"height\":"), x = num_after(m, "\"x\":"),
                y = num_after(m, "\"y\":"), sc = num_after(m, "\"scale\":");
-        int tr = num_after(m, "\"transform\":");
+        int tr = num_after(m, "\"transform\":"), id = num_after(m, "\"id\":");
         if (sc <= 0)
             sc = 1;
         double lw = (tr & 1 ? h : w) / sc, lh = (tr & 1 ? w : h) / sc;
+        if (id >= 0 && id < 16)
+            mon_cx[id] = x + lw / 2;
         if (x < x0)
             x0 = x;
         if (y < y0)
@@ -86,12 +90,22 @@ static void monitors(void) {
     }
 }
 
-static void set_ws(int id) {
+// a jump to another monitor looks toward that monitor, otherwise workspace order decides
+static void set_ws(int id, int mon) {
     if (!(st.have & H_WORKSPACE) || id != st.workspace) {
+        double d = mon >= 0 && mon < 16 && cur_mon >= 0 && cur_mon < 16 && mon != cur_mon ? mon_cx[mon] - mon_cx[cur_mon] : 0;
+        st.ws_dir = d > 0 ? 1 : d < 0 ? -1 : 0;
         st.workspace = id;
         st.have |= H_WORKSPACE;
         st_dirty(true);
     }
+    cur_mon = mon;
+}
+
+static void active(void) {
+    char buf[2048];
+    if (request("j/activeworkspace", buf, sizeof buf) > 0 && strstr(buf, "\"monitorID\":"))
+        set_ws(num_after(buf, "\"id\":"), num_after(buf, "\"monitorID\":"));
 }
 
 static void event(char *l) {
@@ -100,13 +114,9 @@ static void event(char *l) {
         return;
     *arg = 0;
     arg += 2;
-    if (!strcmp(l, "workspacev2"))
-        set_ws(atoi(arg));
-    else if (!strcmp(l, "focusedmonv2")) {
-        char *c = strrchr(arg, ',');
-        if (c)
-            set_ws(atoi(c + 1));
-    } else if (!strcmp(l, "monitoraddedv2") || !strcmp(l, "monitorremovedv2") || !strcmp(l, "configreloaded"))
+    if (!strcmp(l, "workspacev2") || !strcmp(l, "focusedmonv2"))
+        active();
+    else if (!strcmp(l, "monitoraddedv2") || !strcmp(l, "monitorremovedv2") || !strcmp(l, "configreloaded"))
         monitors();
 }
 
@@ -159,10 +169,8 @@ int hypr_init(void) {
     if (!rt || !sig)
         return -ENOENT;
     snprintf(dir, sizeof dir, "%s/hypr/%s", rt, sig);
-    char buf[2048];
-    if (request("j/activeworkspace", buf, sizeof buf) > 0)
-        set_ws(num_after(buf, "\"id\":"));
     monitors();
+    active();
     ev_fd = hconnect(".socket2.sock");
     if (ev_fd < 0)
         return ev_fd;
