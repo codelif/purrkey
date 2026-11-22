@@ -60,38 +60,55 @@ static void ears(uint16_t *f, const ell_t *head) {
     }
 }
 
+typedef struct {
+    float ex, ey, erx, ery, w, c0, c1, pt, lv, ll;
+} lid_t;
+
+static void lid_at(const lid_t *L, float dx, float *u, float *l) {
+    float t = dx / L->erx, s = t * t < 1 ? sqrtf(1 - t * t) : 0, top = L->ey - L->ery * s, bot = L->ey + L->ery * s;
+    float a = fminf(fabsf(dx / L->w), 1.2f), sh = a * a + (a - a * a) * L->pt;
+    float c = clampf(L->ey + (L->c1 + (L->c0 - L->c1) * (1 - sh)) * P->sy, top, bot);
+    *u = top + (c - top) * L->lv;
+    *l = bot + (c - bot) * L->ll;
+}
+
 static void eyes(uint16_t *f) {
     float lv = clampf(fmaxf(P->lid, P->happy), 0, 1);
+    float mh = lv > 0.001f ? clampf(P->happy / lv, 0, 1) : 0, my = clampf((P->yawn - 0.4f) / 0.3f, 0, 1) * (1 - mh);
+    lid_t L = { .lv = lv, .ll = lv * lv + (lv - lv * lv) * mh, .pt = my};
+    L.c0 = 4.5f - 7.5f * fmaxf(mh, my);
+    L.c1 = 2 + mh - my;
+    uint16_t lash = r_mix(pal[K_LASH], pal[K_ARC], mh);
     for (int i = 0; i < 2; i++) {
         float sg = i ? 1 : -1, ex, ey, erx = 9.5f * P->sx, ery = 11.5f * P->sy;
         at(sg * 24, -4, &ex, &ey);
+        L.ex = ex, L.ey = ey, L.erx = erx, L.ery = ery, L.w = erx - 0.6f;
         ell_t eye = {ex, ey, erx, ery};
-        if (lv < 0.99f) {
+        if (lv < 0.995f) {
             r_ellipse(f, &eye, NULL, pal[K_EYE], 1);
             float pw = clampf(3.4f * P->pupil_w, 1.6f, 8.5f);
             ell_t pupil = {ex + P->gaze_x * 2.8f, ey + 0.5f + P->gaze_y * 2, pw, 8 * P->sy};
             r_ellipse(f, &pupil, &eye, pal[K_PUPIL], 1);
             ell_t shine = {ex - 2.8f + P->gaze_x * 1.2f, ey - 4.5f + P->gaze_y, 2.3f, 2.3f};
             r_ellipse(f, &shine, &eye, pal[K_SHINE], 1);
+            if (lv > 0.002f) {
+                float us[32], ls[32];
+                int x0 = floorf(ex - erx - 2), n = fminf(ceilf(ex + erx + 2) - x0 + 1, 32);
+                for (int k = 0; k < n; k++)
+                    lid_at(&L, x0 + k - ex, &us[k], &ls[k]);
+                r_lids(f, &eye, x0, n, us, ls, pal[K_FUR]);
+            }
         }
-        if (lv > 0.01f)
-            r_ell_fill(f, &eye, 0.9f, NULL, ey - ery - 1 + lv * (2 * ery + 2), pal[K_FUR], 1);
-        if (P->happy > 0.05f) {
-            poly_t arc = {.n = 9, .hw = 1.3f};
-            for (int k = 0; k < 9; k++) {
-                float u = (k - 4) / 4.f;
-                arc.p[k][0] = ex + u * 8 * P->sx;
-                arc.p[k][1] = ey + 3 - 6 * (1 - u * u);
+        float a = clampf(lv / 0.3f, 0, 1);
+        if (a > 0.01f) {
+            poly_t ln = {.n = 11, .hw = 0.8f + 0.5f * mh};
+            float xe = L.w;
+            for (int k = 0; k < 11; k++) {
+                float dx = (k - 5) / 5.f * xe, l;
+                ln.p[k][0] = ex + dx;
+                lid_at(&L, dx, &ln.p[k][1], &l);
             }
-            r_stroke(f, &arc, pal[K_ARC], P->happy);
-        } else if (lv > 0.7f) {
-            poly_t lash = {.n = 9, .hw = 0.8f};
-            for (int k = 0; k < 9; k++) {
-                float u = (k - 4) / 4.f;
-                lash.p[k][0] = ex + u * 8 * P->sx;
-                lash.p[k][1] = P->yawn > 0.4f ? ey + 1 - 4 * (1 - fabsf(u)) : ey + 2 + 2.5f * (1 - u * u);
-            }
-            r_stroke(f, &lash, pal[K_LASH], (lv - 0.7f) / 0.3f);
+            r_stroke(f, &ln, lash, a * a * (3 - 2 * a));
         }
     }
 }

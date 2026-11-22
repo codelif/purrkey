@@ -129,6 +129,32 @@ void r_ellipse(uint16_t *f, const ell_t *e, const ell_t *clip, uint16_t c, float
     r_ell_fill(f, e, 0, clip, INFINITY, c, alpha);
 }
 
+void r_lids(uint16_t *f, const ell_t *e, int x0, int n, const float *u, const float *l, uint16_t c) {
+    ellk_t ke;
+    ellk(&ke, e);
+    float nu[32], nl[32];
+    for (int i = 0; i < n; i++) {
+        int a = i ? i - 1 : i, b = i < n - 1 ? i + 1 : i;
+        float su = (u[b] - u[a]) / (b - a), sl = (l[b] - l[a]) / (b - a);
+        nu[i] = 1 / sqrtf(1 + su * su);
+        nl[i] = 1 / sqrtf(1 + sl * sl);
+    }
+    int y0 = fmaxf(floorf(e->cy - e->ry - 3), 0), y1 = fminf(ceilf(e->cy + e->ry + 3), LCD_H - 1);
+    for (int y = y0; y <= y1; y++) {
+        float lo, hi;
+        if (!ell_span(y, e, 2.5f, &lo, &hi))
+            continue;
+        int xa = fmaxf(fmaxf(ceilf(lo), 0), x0), xb = fminf(fminf(floorf(hi), LCD_W - 1), x0 + n - 1);
+        for (int x = xa; x <= xb; x++) {
+            int i = x - x0;
+            float cu = clampf(0.5f + (u[i] - y) * nu[i], 0, 1), cl = clampf(0.5f + (y - l[i]) * nl[i], 0, 1);
+            float cov = fmaxf(cu, cl) * clampf(1.5f - sd_ell(&ke, x, y), 0, 1);
+            if (cov > 0.004f)
+                plot(f, x, y, c, cov);
+        }
+    }
+}
+
 void r_tri_init(tri_t *t, float r) {
     float o = (t->v[2] - t->v[0]) * (t->v[5] - t->v[1]) - (t->v[3] - t->v[1]) * (t->v[4] - t->v[0]);
     for (int i = 0; i < 3; i++) {

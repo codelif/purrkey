@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "lcd.h"
@@ -22,6 +23,7 @@ uint16_t r_mix(uint16_t a, uint16_t b, float t);
 void r_clear(uint16_t *f, uint16_t c);
 void r_ellipse(uint16_t *f, const ell_t *e, const ell_t *clip, uint16_t c, float alpha);
 void r_ell_fill(uint16_t *f, const ell_t *e, float grow, const ell_t *clip, float ly, uint16_t c, float alpha);
+void r_lids(uint16_t *f, const ell_t *e, int x0, int n, const float *u, const float *l, uint16_t c);
 void r_tri_init(tri_t *t, float r);
 void r_triangle(uint16_t *f, const tri_t *t, const ell_t *occ, uint16_t c);
 void r_stroke(uint16_t *f, const poly_t *l, uint16_t c, float alpha);
