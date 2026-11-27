@@ -1,3 +1,4 @@
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -5,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <systemd/sd-bus.h>
@@ -204,8 +206,9 @@ static int mpris_init(void) {
     return 0;
 }
 
-static uint32_t open_ids[64];
+static uint32_t open_ids[64], own_id;
 static int nopen;
+static uint16_t own_prompt;
 
 static void notes_update(void) {
     uint8_t o = nopen > 0;
@@ -222,7 +225,7 @@ static int on_monitor(sd_bus_message *m, void *u, sd_bus_error *e) {
     if (type == SD_BUS_MESSAGE_METHOD_CALL && member && !strcmp(member, "Notify")) {
         const char *app;
         uint32_t replaces;
-        if (sd_bus_message_read(m, "su", &app, &replaces) >= 0 && !replaces) {
+        if (sd_bus_message_read(m, "su", &app, &replaces) >= 0 && !replaces && strcmp(app, "purrkey")) {
             st.notes++;
             if (verbose)
                 say("notify: new from %s", app);
@@ -231,7 +234,7 @@ static int on_monitor(sd_bus_message *m, void *u, sd_bus_error *e) {
     } else if (type == SD_BUS_MESSAGE_METHOD_RETURN) {
         uint32_t id;
         const char *sig = sd_bus_message_get_signature(m, true);
-        if (sig && !strcmp(sig, "u") && sd_bus_message_read(m, "u", &id) >= 0) {
+        if (sig && !strcmp(sig, "u") && sd_bus_message_read(m, "u", &id) >= 0 && id != own_id) {
             for (int i = 0; i < nopen; i++)
                 if (open_ids[i] == id)
                     return 1;
@@ -251,6 +254,88 @@ static int on_monitor(sd_bus_message *m, void *u, sd_bus_error *e) {
                 }
     }
     return 1;
+}
+
+static bool proc_stat(const char *pid, char *comm, size_t cn, long *ppid, unsigned long long *start) {
+    char path[300], b[1024];
+    snprintf(path, sizeof path, "/proc/%s/stat", pid);
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return false;
+    size_t n = fread(b, 1, sizeof b - 1, f);
+    fclose(f);
+    b[n] = 0;
+    char *l = strchr(b, '('), *r = strrchr(b, ')');
+    if (!l || !r)
+        return false;
+    snprintf(comm, cn, "%.*s", (int)(r - l - 1), l + 1);
+    char state;
+    return sscanf(r + 2, "%c %ld %*d %*d %*d %*d %*u %*u %*u %*u %*u %*u %*u %*d %*d %*d %*d %*d %*d %llu", &state, ppid,
+                  start) == 3;
+}
+
+// the board can't know who asked, so guess: newest gpg process of ours, named by its parent
+static void signer(char *out, size_t n) {
+    out[0] = 0;
+    DIR *d = opendir("/proc");
+    if (!d)
+        return;
+    struct dirent *e;
+    unsigned long long best = 0, st;
+    long ppid, bp = 0;
+    char comm[64];
+    while ((e = readdir(d)))
+        if (e->d_name[0] >= '1' && e->d_name[0] <= '9' && proc_stat(e->d_name, comm, sizeof comm, &ppid, &st) &&
+            !strcmp(comm, "gpg") && st >= best) {
+            struct stat sb;
+            char path[300];
+            snprintf(path, sizeof path, "/proc/%s", e->d_name);
+            if (!stat(path, &sb) && sb.st_uid == getuid())
+                best = st, bp = ppid;
+        }
+    closedir(d);
+    if (bp <= 1)
+        return;
+    char path[64], b[512];
+    snprintf(path, sizeof path, "/proc/%ld/cmdline", bp);
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return;
+    size_t m = fread(b, 1, sizeof b - 1, f);
+    fclose(f);
+    if (!m)
+        return;
+    b[m] = 0;
+    char *a0 = strrchr(b, '/') ? strrchr(b, '/') + 1 : b;
+    for (size_t i = 0; i + 1 < m; i++)
+        if (!b[i])
+            b[i] = ' ';
+    snprintf(out, n, "%.*s", (int)n - 1, a0);
+    if (strlen(out) > 60)
+        strcpy(out + 57, "...");
+}
+
+void notice_prompt(const cat_prompt_evt_t *e) {
+    if (e->kind != PK_GPG || !user)
+        return;
+    if (e->open) {
+        char who[96], body[160];
+        signer(who, sizeof who);
+        if (*who)
+            snprintf(body, sizeof body, "press the board to sign for %s", who);
+        else
+            snprintf(body, sizeof body, "press the board to sign");
+        sd_bus_message *r = NULL;
+        if (sd_bus_call_method(user, NOTIF, "/org/freedesktop/Notifications", NOTIF, "Notify", NULL, &r,
+                               "susssasa{sv}i", "purrkey", own_id, "", "purrkey", body, 0, 1, "urgency", "y", 2, 0) >= 0)
+            sd_bus_message_read(r, "u", &own_id);
+        sd_bus_message_unref(r);
+        own_prompt = e->id;
+    } else if (own_id && e->id == own_prompt) {
+        sd_bus_call_method(user, NOTIF, "/org/freedesktop/Notifications", NOTIF, "CloseNotification", NULL, NULL, "u",
+                           own_id);
+        own_id = 0;
+    }
 }
 
 static int notes_init(void) {

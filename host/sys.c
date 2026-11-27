@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "purrkeyd.h"
@@ -204,4 +205,31 @@ int sys_init(void) {
     if ((r = cam_init()) < 0)
         say("camera: disabled (%s)", strerror(-r));
     return 0;
+}
+
+void clip_code(const cat_to_value_t *v) {
+    char s[16];
+    int n = snprintf(s, sizeof s, "%0*u", v->digits, v->code);
+    int p[2];
+    if (n <= 0 || pipe(p) < 0)
+        return;
+    pid_t c = fork();
+    if (c == 0) {
+        if (fork() == 0) {
+            close(p[1]);
+            dup2(p[0], 0);
+            close(p[0]);
+            execlp("wl-copy", "wl-copy", "--paste-once", "--sensitive", (char *)NULL);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    close(p[0]);
+    if (c > 0 && write(p[1], s, n) != n)
+        say("totp: clipboard write failed");
+    close(p[1]);
+    memset(s, 0, sizeof s);
+    if (c > 0)
+        while (waitpid(c, NULL, 0) < 0 && errno == EINTR)
+            ;
 }
