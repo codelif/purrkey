@@ -7,14 +7,14 @@ include mac.mk
 else
 
 CFLAGS += -D_GNU_SOURCE
-PKGS = libsystemd libudev libpulse aubio wayland-client libcrypto
+PKGS = libsystemd libudev libpulse aubio wayland-client libcrypto libwebsockets json-c
 PROTO = /usr/share/wayland-protocols/staging/ext-idle-notify/ext-idle-notify-v1.xml
 
-SRC = purrkeyd.c board.c vault.c board_linux.c loop.c loop_linux.c pulse.c bus.c hypr.c sys.c idle.c keys.c idle-proto.c
+SRC = purrkeyd.c board.c vault.c board_linux.c loop.c loop_linux.c pulse.c bus.c hypr.c sys.c idle.c keys.c osu.c idle-proto.c
 OBJ = $(SRC:.c=.o)
 HDR = purrkeyd.h loop.h loop_int.h ../proto.h idle-proto.h
 
-all: purrkeyd purrkey-keys units/purrkey-keys.socket
+all: purrkeyd purrkey-keys purrkey-osu units/purrkey-keys.socket
 
 purrkeyd: $(OBJ)
 	$(CC) -o $@ $(OBJ) $(shell pkg-config --libs $(PKGS)) -lm
@@ -31,15 +31,22 @@ idle-proto.h: $(PROTO)
 idle-proto.c: $(PROTO)
 	wayland-scanner private-code $< $@
 
+purrkey-osu: purrkey-osu.c
+	$(CC) $(CFLAGS) -o $@ $<
+
 units/purrkey-keys.socket: units/purrkey-keys.socket.in
 	sed "s/@GROUP@/$(shell id -gn)/" $< > $@
 
-install: purrkeyd
+install: purrkeyd purrkey-osu
 	install -Dm755 purrkeyd $(HOME)/.local/bin/purrkeyd
 	ln -sf purrkeyd $(HOME)/.local/bin/purrkey
 	install -Dm755 purrkey-pick $(HOME)/.local/bin/purrkey-pick
 	install -Dm755 purrkey-totp-pick $(HOME)/.local/bin/purrkey-totp-pick
 	install -Dm644 units/purrkeyd.service $(HOME)/.config/systemd/user/purrkeyd.service
+	install -Dm755 purrkey-osu $(HOME)/.local/bin/purrkey-osu
+	ln -sf purrkey-osu $(HOME)/.local/bin/osu-lazer
+	sed 's|^Exec=.*|Exec=$(HOME)/.local/bin/purrkey-osu|' /usr/share/applications/osu-lazer.desktop > osu-lazer.desktop
+	install -Dm644 osu-lazer.desktop $(HOME)/.local/share/applications/osu-lazer.desktop
 
 install-keys: purrkey-keys units/purrkey-keys.socket
 	install -Dm755 purrkey-keys /usr/local/bin/purrkey-keys
@@ -50,7 +57,7 @@ install-keys: purrkey-keys units/purrkey-keys.socket
 	install -Dm644 units/purrkey-keys.service /etc/systemd/system/purrkey-keys.service
 
 clean:
-	rm -f purrkeyd purrkey-keys *.o idle-proto.[ch] units/purrkey-keys.socket
+	rm -f purrkeyd purrkey-keys purrkey-osu osu-lazer.desktop *.o idle-proto.[ch] units/purrkey-keys.socket
 
 .PHONY: all clean install install-keys
 

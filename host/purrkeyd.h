@@ -36,6 +36,7 @@ int restore_cmd(int argc, char **argv);
 int totp_cmd(int argc, char **argv);
 void notice_prompt(const cat_prompt_evt_t *e);
 void clip_code(const cat_to_value_t *v);
+void notify_user(const char *body);
 int usage(void);
 
 int keys_init(void);
@@ -54,4 +55,5 @@ int bus_init(void);
 int hypr_init(void);
 int sys_init(void);
 int idle_init(void);
+int osu_init(void);
 #endif

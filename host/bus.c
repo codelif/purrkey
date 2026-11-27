@@ -338,6 +338,12 @@ void notice_prompt(const cat_prompt_evt_t *e) {
     }
 }
 
+void notify_user(const char *body) {
+    if (user)
+        sd_bus_call_method(user, NOTIF, "/org/freedesktop/Notifications", NOTIF, "Notify", NULL, NULL, "susssasa{sv}i",
+                           "purrkey", 0, "", "purrkey", body, 0, 1, "urgency", "y", 1, 10000);
+}
+
 static int notes_init(void) {
     int r;
     char addr[256];

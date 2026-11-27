@@ -116,6 +116,7 @@ int main(int argc, char **argv) {
         {"hyprland", hypr_init},
         {"system", sys_init},
         {"idle", idle_init},
+        {"osu", osu_init},
 #endif
         {"keys", keys_init},
     };
