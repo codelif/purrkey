@@ -1,9 +1,12 @@
 #include <math.h>
+#include <stdlib.h>
 
 #include "cat.h"
 #include "proto.h"
 #include "render.h"
 #include "theme.h"
+#include "totp.h"
+#include "crypto.h"
 
 
 #define PI 3.1415926f
@@ -271,6 +274,20 @@ static void trash_icon(uint16_t *f, float x, float y, uint16_t c, float a) {
     line(f, x + 2, y - 2, x + 2, y + 5.5f, 1, c, a);
 }
 
+static void clock_icon(uint16_t *f, float x, float y, uint16_t c, float a) {
+    poly_t ring = {.n = 12, .hw = 1.4f};
+    for (int k = 0; k < 12; k++) {
+        float u = k * 2 * PI / 11;
+        ring.p[k][0] = x + 9 * cosf(u), ring.p[k][1] = y + 9 * sinf(u);
+    }
+    r_stroke(f, &ring, c, a);
+    poly_t h = {.n = 3, .hw = 1.3f};
+    h.p[0][0] = x, h.p[0][1] = y - 5.5f;
+    h.p[1][0] = x, h.p[1][1] = y;
+    h.p[2][0] = x + 4, h.p[2][1] = y + 2.5f;
+    r_stroke(f, &h, c, a);
+}
+
 static void pen_icon(uint16_t *f, float x, float y, uint16_t c, float a) {
     line(f, x + 7, y - 9, x - 1, y - 1, 2.4f, c, a);
     tri_t nib = {{x - 2.8f, y - 2.6f, x + 0.6f, y + 0.8f, x - 4.6f, y + 2.6f}};
@@ -283,6 +300,61 @@ static void pen_icon(uint16_t *f, float x, float y, uint16_t c, float a) {
         sq.p[k][1] = y + 7 + 1.8f * sinf(u * 3 * PI);
     }
     r_stroke(f, &sq, c, a * 0.8f);
+}
+
+static int lum(uint16_t c) { return ((c >> 11) & 31) * 2 * 299 + ((c >> 5) & 63) * 587 + (c & 31) * 2 * 114; }
+
+static void rrect(uint16_t *f, int x0, int y0, int x1, int y1, int r, uint16_t c) {
+    r_rect(f, x0 + r, y0, x1 - r, y1, c);
+    r_rect(f, x0, y0 + r, x1, y1 - r, c);
+    for (int i = 0; i < 4; i++) {
+        ell_t e = {(i & 1 ? x1 - r : x0 + r) - .5f, (i >> 1 ? y1 - r : y0 + r) - .5f, r, r};
+        r_ellipse(f, &e, NULL, c, 1);
+    }
+}
+
+static void pie(uint16_t *f, float cx, float cy, float r, float left, uint16_t face, uint16_t fill, uint16_t rim) {
+    ell_t o = {cx, cy, r + 1.2f, r + 1.2f}, i = {cx, cy, r, r};
+    r_ellipse(f, &o, NULL, rim, 1);
+    r_ellipse(f, &i, NULL, face, 1);
+    float from = (1 - left) * 2 * PI, rr = (r - 1.5f) * (r - 1.5f);
+    for (int y = cy - r; y <= cy + r; y++)
+        for (int x = cx - r; x <= cx + r; x++) {
+            float dx = x + .5f - cx, dy = y + .5f - cy, a = atan2f(dx, -dy);
+            if (dx * dx + dy * dy <= rr && (a < 0 ? a + 2 * PI : a) >= from)
+                r_rect(f, x, y, x + 1, y + 1, fill);
+        }
+}
+
+static void sign(uint16_t *f) {
+    totp_rec_t r;
+    if (P->sign < 0.01f || P->sign_y >= LCD_H || !totp_get(P->sign_idx, &r))
+        return;
+    int digits = r.digits >= 6 && r.digits <= 8 ? r.digits : 6, half = digits / 2;
+    uint32_t code = totp_code(&r, P->sign_ms, NULL);
+    cr_wipe(&r, sizeof r);
+    char d[9];
+    for (int i = digits; i >= 0; i--)
+        if (i == half)
+            d[i] = ' ';
+        else
+            d[i] = '0' + code % 10, code /= 10;
+    code = 0;
+    static const int keys[] = {K_BG, K_MOUTH, K_PUPIL, K_SHINE};
+    uint16_t card = pal[K_YELLOW], ink = pal[K_BG];
+    int bd = -1;
+    for (unsigned i = 0; i < sizeof keys / sizeof *keys; i++) {
+        int dl = abs(lum(pal[keys[i]]) - lum(card));
+        if (dl > bd)
+            bd = dl, ink = pal[keys[i]];
+    }
+    int y0 = P->sign_y, y1 = y0 + SIGN_H, n = digits + 1, cw = n * FONT_W * 3, R = 10, x = (SIGN_X0 + SIGN_X1 - cw - 8 - 2 * R) / 2;
+    rrect(f, SIGN_X0 - 2, y0 - 2, SIGN_X1 + 2, y1 + 2, 5, r_mix(card, pal[K_BG], 0.35f));
+    rrect(f, SIGN_X0, y0, SIGN_X1, y1, 4, card);
+    r_text(f, x, (y0 + y1 - FONT_H * 3) / 2 + 1, d, n, 3, 0, LCD_W, ink);
+    cr_wipe(d, sizeof d);
+    float left = P->sign_left;
+    pie(f, x + cw + 8 + R, (y0 + y1) / 2.f, R, left, card, left > 0.25f ? r_mix(ink, card, 0.55f) : pal[K_NOSE], ink);
 }
 
 static void prompt(uint16_t *f) {
@@ -314,6 +386,8 @@ static void prompt(uint16_t *f) {
             import_icon(f, x, y, r_mix(c, pal[K_CAM], 1 - P->icon_grey), P->icon);
         else if (P->icon_kind == PK_DELETE)
             trash_icon(f, x, y, c, P->icon);
+        else if (P->icon_kind == PK_TOTP)
+            clock_icon(f, x, y, c, P->icon);
         else
             key_icon(f, x, y, c, P->icon);
     }
@@ -447,6 +521,7 @@ void draw_cat(uint16_t *f, const pose_t *p) {
     eyes(f);
     mouth(f);
     whiskers(f);
+    sign(f);
     paws(f);
     overlays(f);
 }

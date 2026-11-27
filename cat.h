@@ -6,6 +6,10 @@
 #define DT (1.f / 58.8f)
 #define HEAD_Y 106.f
 #define NPART 8
+#define SIGN_X0 24
+#define SIGN_X1 216
+#define SIGN_Y 88
+#define SIGN_H 45
 
 typedef struct {
     float x, y, age, life, size;
@@ -20,6 +24,9 @@ typedef struct {
     float whisker, blush;
     float meter, meter_v, dot, mic, cam, bolt, unplug, unplug_k, leaf, flame, glyph_k, question, sweat;
     float bar, bar_left, bar_tint, bar_shim, shim_x, icon, icon_dy, icon_grey, check;
+    float sign, sign_y, sign_left;
+    int sign_idx;
+    int64_t sign_ms;
     uint8_t icon_kind, res;
     part_t notes[NPART], z[NPART];
 } pose_t;

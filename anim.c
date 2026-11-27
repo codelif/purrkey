@@ -2,10 +2,12 @@
 #include <string.h>
 
 #include "cat.h"
+#include "crypto.h"
 #include "gfx.h"
 #include "link.h"
 #include "prompt.h"
 #include "theme.h"
+#include "totp.h"
 #include "tune.h"
 
 #define PI 3.1415926f
@@ -61,6 +63,9 @@ static bool prompt_on;
 static uint8_t res;
 static bool last_indef;
 static float prompt_amt, press_amt, res_t = 9, look_t, last_left = 1, twitch_next;
+static float sign_r, dip_t = 9;
+static int sign_idx = -1;
+static int64_t sign_ctr = -1;
 
 void anim_init(uint32_t seed) {
     rng = seed | 1;
@@ -85,6 +90,8 @@ void anim_double(void) {
 void anim_prompt(uint8_t kind) {
     prompt_on = true;
     P.icon_kind = kind;
+    sign_idx = kind == PK_TOTP ? totp_ui_banner_idx() : -1;
+    sign_ctr = -1;
     res = 0;
     res_t = 9;
     look_t = 0;
@@ -427,6 +434,44 @@ static void react(void) {
         P.icon = 1 - k;
         P.icon_dy = bob_i + 4 * k;
         P.icon_grey = res == PR_TIMEOUT ? clampf(res_t / 0.25f, 0, 1) : 0;
+    }
+
+    totp_rec_t tr;
+    int64_t now_ms;
+    bool have = sign_idx >= 0 && totp_get(sign_idx, &tr) && totp_time(&now_ms);
+    bool up = have && (prompt_on ? P.icon_kind == PK_TOTP : res == PR_APPROVE && res_t < 0.75f);
+    sign_r = approach(sign_r, up ? 1 : 0, up ? 9 : 7);
+    P.sign = 0;
+    if (have && sign_r > 0.01f) {
+        int64_t per = (tr.period ? tr.period : 30) * 1000ll;
+        cr_wipe(&tr, sizeof tr);
+        // dip starts 250 ms early so the swap at the bottom lands on the rollover
+        if (sign_ctr < 0)
+            sign_ctr = now_ms / per, dip_t = 9;
+        else if (dip_t >= 0.5f && (sign_ctr + 1) * per - now_ms <= 250)
+            dip_t = 0;
+        if (dip_t < 0.5f) {
+            dip_t += DT;
+            if (dip_t >= 0.25f)
+                sign_ctr = (now_ms + 100) / per;
+        }
+        float e = ease_io(sign_r) * (1 - (dip_t < 0.5f ? pulse(dip_t, 0.22f, 0.06f, 0.22f) : 0));
+        P.sign = e;
+        P.sign_y = SIGN_Y + (1 - e) * 62;
+        P.sign_idx = sign_idx;
+        P.sign_ms = sign_ctr * per;
+        P.sign_left = clampf(((sign_ctr + 1) * per - now_ms) / (float)per, 0, 1);
+        P.hy -= 34 * e;
+        P.sx *= 1 - 0.18f * e;
+        P.sy *= 1 - 0.18f * e;
+        float w = clampf(sign_r * 1.5f, 0, 1);
+        for (int i = 0; i < 2; i++) {
+            P.paw_x[i] += ((i ? SIGN_X1 + 2 : SIGN_X0 - 2) - P.paw_x[i]) * w;
+            P.paw_y[i] += (P.sign_y + 12 - P.paw_y[i]) * w;
+        }
+        P.icon *= 1 - ease_io(sign_r);
+    } else {
+        cr_wipe(&tr, sizeof tr);
     }
 
     if (sleep_amt > 0.6f && t >= zzz_next) {
