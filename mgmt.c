@@ -1,5 +1,6 @@
 #include "mgmt.h"
 
+#include <stddef.h>
 #include <string.h>
 
 #include "bootsel.h"
@@ -9,6 +10,7 @@
 #include "pico/time.h"
 #include "proto.h"
 #include "store.h"
+#include "totp.h"
 
 uint8_t ctap_ask(uint8_t kind, uint32_t hold, bool hid);
 void ctap_ask_abort(void);
@@ -47,7 +49,7 @@ void mgmt_ui(void) {
     job.state = 0;
 }
 
-enum { S_NONE, S_BACKUP, S_RESTORE };
+enum { S_NONE, S_BACKUP, S_RESTORE, S_TOTP };
 
 static struct {
     uint8_t mode;
@@ -58,7 +60,13 @@ static struct {
     bool wiped;
 } ss;
 
-static uint8_t sec_buf[4096];
+static union {
+    uint8_t sec[4096];
+    totp_rec_t stage[TOTP_SLOTS];
+} buf;
+static int staged;
+#define sec_buf buf.sec
+#define stage buf.stage
 
 bool mgmt_restoring(void) { return ss.mode == S_RESTORE; }
 
@@ -66,7 +74,8 @@ static void end_session(void) {
     if (ss.mode == S_RESTORE && ss.wiped)
         store_reload();
     cr_wipe(&ss, sizeof ss);
-    cr_wipe(sec_buf, sizeof sec_buf);
+    cr_wipe(&buf, sizeof buf);
+    staged = 0;
 }
 
 static void out(uint8_t type, const void *p, size_t n) {
@@ -99,13 +108,16 @@ static void begin(const uint8_t *d, size_t n, uint8_t mode) {
         return result(MG_BADARG, 0);
     }
     cr_wipe(priv, 32);
-    uint8_t r = ctap_ask(mode == S_RESTORE ? PK_IMPORT : PK_EXPORT, mode == S_RESTORE ? 3000 : 800, false);
+    uint8_t r = ctap_ask(mode == S_BACKUP ? PK_EXPORT : PK_IMPORT, mode == S_BACKUP ? 800 : 3000, false);
     if (r != PR_APPROVE) {
         cr_wipe(z, 32);
         return result(MG_DENIED, r);
     }
-    cr_hkdf(z, 32, mode == S_RESTORE ? "purrkey restore enc" : "purrkey backup enc", ss.ek);
-    cr_hkdf(z, 32, mode == S_RESTORE ? "purrkey restore mac" : "purrkey backup mac", ss.mk);
+    static const char *const info[][2] = {[S_BACKUP] = {"purrkey backup enc", "purrkey backup mac"},
+                                          [S_RESTORE] = {"purrkey restore enc", "purrkey restore mac"},
+                                          [S_TOTP] = {"purrkey totp enc", "purrkey totp mac"}};
+    cr_hkdf(z, 32, info[mode][0], ss.ek);
+    cr_hkdf(z, 32, info[mode][1], ss.mk);
     cr_wipe(z, 32);
     ss.mode = mode;
     ss.at = time_us_64();
@@ -179,6 +191,118 @@ static void rs_end(void) {
     result(ok ? MG_OK : MG_BADARG, 0);
 }
 
+static bool rec_ok(const totp_rec_t *t) {
+    return t->used == 1 && t->algo >= TA_SHA1 && t->algo <= TA_SHA512 && t->digits >= 6 && t->digits <= 8 &&
+           t->period && t->secret_len && t->secret_len <= TOTP_SECRET && t->issuer_len <= TOTP_ISSUER &&
+           t->name_len <= TOTP_NAME;
+}
+
+static void to_write(const uint8_t *d, size_t n) {
+    cat_bk_data_t in;
+    if (ss.mode != S_TOTP)
+        return result(MG_NOSESSION, 0);
+    if (n != sizeof in)
+        return result(MG_BADARG, 0);
+    memcpy(&in, d, sizeof in);
+    uint8_t mac[16];
+    chunk_mac(in.chunk, in.ct, mac);
+    if (!cr_eq(mac, in.mac, 16))
+        return result(MG_MAC, 0);
+    if (in.chunk != staged || staged >= TOTP_SLOTS)
+        return result(MG_BADARG, 0);
+    cr_aes_ctr(ss.ek, (uint32_t)in.chunk * (BK_CHUNK / 16), in.ct, BK_CHUNK, (uint8_t *)&stage[staged]);
+    if (!rec_ok(&stage[staged])) {
+        cr_wipe(&stage[staged], sizeof *stage);
+        return result(MG_BADARG, 0);
+    }
+    staged++;
+    ss.at = time_us_64();
+    result(MG_OK, 0);
+}
+
+static void to_end(void) {
+    if (ss.mode != S_TOTP)
+        return result(MG_NOSESSION, 0);
+    cat_to_done_t o = {0};
+    for (int i = 0; i < staged; i++) {
+        int r = totp_add(&stage[i]);
+        if (r > 0)
+            o.added++;
+        else if (r == 0)
+            o.skipped++;
+        else
+            o.full++;
+    }
+    end_session();
+    if (o.added && !totp_commit()) {
+        totp_rollback();
+        return result(MG_FLASH, 0);
+    }
+    out(P_TO_DONE, &o, sizeof o);
+}
+
+static void to_list(const uint8_t *d, size_t n) {
+    if (n != 1)
+        return result(MG_BADARG, 0);
+    totp_rec_t r;
+    for (int i = d[0]; i < TOTP_SLOTS; i++) {
+        if (!totp_get(i, &r))
+            continue;
+        cat_to_item_t it = {i, r.algo, r.digits, r.period, totp_tag(&r), r.issuer_len, r.name_len};
+        memcpy(it.text, r.issuer, r.issuer_len);
+        memcpy(it.text + r.issuer_len, r.name, r.name_len);
+        cr_wipe(&r, sizeof r);
+        return out(P_TO_ITEM, &it, offsetof(cat_to_item_t, text) + it.issuer_len + it.name_len);
+    }
+    out(P_TO_LAST, NULL, 0);
+}
+
+static bool to_ref(const uint8_t *d, size_t n, cat_to_ref_t *q, totp_rec_t *r) {
+    if (n != sizeof *q)
+        return result(MG_BADARG, 0), false;
+    memcpy(q, d, sizeof *q);
+    if (!totp_get(q->idx, r) || totp_tag(r) != q->tag)
+        return cr_wipe(r, sizeof *r), result(MG_GONE, 0), false;
+    return true;
+}
+
+static void to_code(const uint8_t *d, size_t n) {
+    cat_to_ref_t q;
+    totp_rec_t r;
+    int64_t now;
+    if (!to_ref(d, n, &q, &r))
+        return;
+    if (!totp_time(&now)) {
+        cr_wipe(&r, sizeof r);
+        return result(MG_NOTIME, 0);
+    }
+    totp_ui_banner(q.idx);
+    uint8_t a = ctap_ask(PK_TOTP, 0, false);
+    totp_ui_banner(-1);
+    if (a != PR_APPROVE || !totp_time(&now)) {
+        cr_wipe(&r, sizeof r);
+        return result(MG_DENIED, a);
+    }
+    int left;
+    cat_to_value_t v = {totp_code(&r, now, &left), r.digits, 0};
+    v.left_s = left;
+    cr_wipe(&r, sizeof r);
+    out(P_TO_VALUE, &v, sizeof v);
+    cr_wipe(&v, sizeof v);
+}
+
+static void to_delete(const uint8_t *d, size_t n) {
+    cat_to_ref_t q;
+    totp_rec_t r;
+    if (!to_ref(d, n, &q, &r))
+        return;
+    cr_wipe(&r, sizeof r);
+    uint8_t a = ctap_ask(PK_DELETE, 0, false);
+    if (a != PR_APPROVE)
+        return result(MG_DENIED, a);
+    result(totp_del(q.idx) ? MG_OK : MG_FLASH, 0);
+}
+
 static void pk_list(const uint8_t *d, size_t n) {
     uint16_t from;
     if (n != 2)
@@ -237,6 +361,18 @@ static void run(const uint8_t *p, size_t n) {
         return rs_write(d, n);
     case P_RS_END:
         return rs_end();
+    case P_TO_LIST:
+        return to_list(d, n);
+    case P_TO_CODE:
+        return to_code(d, n);
+    case P_TO_DELETE:
+        return to_delete(d, n);
+    case P_TO_BEGIN:
+        return begin(d, n, S_TOTP);
+    case P_TO_WRITE:
+        return to_write(d, n);
+    case P_TO_END:
+        return to_end();
     }
     result(MG_BADARG, 0);
 }
