@@ -71,9 +71,14 @@ static void cli_send(int i, const uint8_t *p, size_t n);
 
 bool board_attached(void) { return fd >= 0; }
 
+static uint8_t txq[1 << 16];
+static size_t txq_n;
+static bool tx_full_said;
+
 void board_detach(void) {
     if (fd < 0)
         return;
+    txq_n = 0;
     loop_free(io);
     io = NULL;
     close(fd);
@@ -81,15 +86,38 @@ void board_detach(void) {
     say("board: disconnected");
 }
 
+static void flush(void) {
+    while (txq_n) {
+        ssize_t w = write(fd, txq, txq_n);
+        if (w < 0) {
+            if (errno == EAGAIN)
+                break;
+            say("board: write: %s", strerror(errno));
+            board_detach();
+            return;
+        }
+        memmove(txq, txq + w, txq_n - w);
+        txq_n -= w;
+    }
+    loop_io_set(io, L_IN | (txq_n ? L_OUT : 0));
+}
+
+// frames queue whole so a short write never splits one
 void board_send(uint8_t type, const void *p, size_t n) {
     if (fd < 0 || n > PROTO_MAX)
         return;
     uint8_t enc[ENC_MAX];
     size_t m = frame(type, p, n, enc);
-    if (write(fd, enc, m) < 0 && errno != EAGAIN) {
-        say("board: write: %s", strerror(errno));
-        board_detach();
+    if (txq_n + m > sizeof txq) {
+        if (!tx_full_said)
+            say("board: send queue full, dropping");
+        tx_full_said = true;
+        return;
     }
+    tx_full_said = false;
+    memcpy(txq + txq_n, enc, m);
+    txq_n += m;
+    flush();
 }
 
 __attribute__((weak)) void notice_prompt(const cat_prompt_evt_t *e) {}
@@ -141,6 +169,11 @@ static void packet(const uint8_t *p, size_t n) {
 }
 
 static void on_read(lsrc_t *s, int f, int events, void *u) {
+    if (events & L_OUT) {
+        flush();
+        if (fd < 0 || !(events & L_IN))
+            return;
+    }
     uint8_t buf[256], out[sizeof rx.b];
     ssize_t n = read(f, buf, sizeof buf);
     if (n <= 0) {
