@@ -3,3 +3,5 @@ purrkey-keys
 *.o
 idle-proto.[ch]
 units/purrkey-keys.socket
+purrkey-osu
+osu-lazer.desktop
