@@ -1,9 +1,9 @@
 #include "pgp.h"
 
-#include <stdlib.h>
 #include <string.h>
 
 #include "bootsel.h"
+#include "cat.h"
 #include "ccid.h"
 #include "crypto.h"
 #include "ctap.h"
@@ -20,6 +20,7 @@
 #define BASE (PICO_FLASH_SIZE_BYTES - SEC - 256 * 1024 - 2 * SEC)
 #define MAGIC 0x67706b70u
 #define KDF_BLOCKS 128
+_Static_assert(KDF_BLOCKS * 1024 <= FB_LEND_SIZE, "kdf work area must fit the borrowed framebuffers");
 #ifndef KDF_PASSES
 #define KDF_PASSES 120
 #endif
@@ -155,9 +156,7 @@ static void te(void) {
 }
 
 static bool kdf(const uint8_t *pin, size_t n, uint8_t ref, uint8_t o[64]) {
-    void *w = malloc(KDF_BLOCKS * 1024);
-    if (!w)
-        return false;
+    void *w = fb_borrow();
     te();
     uint8_t salt[17];
     memcpy(salt, c.salt, 16);
@@ -169,7 +168,7 @@ static bool kdf(const uint8_t *pin, size_t n, uint8_t ref, uint8_t o[64]) {
     crypto_argon2(o, 64, w, cfg, in, ex);
     bootsel_unblock();
     cr_wipe(w, KDF_BLOCKS * 1024);
-    free(w);
+    fb_return();
     return true;
 }
 

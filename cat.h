@@ -31,6 +31,11 @@ typedef struct {
     part_t notes[NPART], z[NPART];
 } pose_t;
 
+// the pin kdf borrows both framebuffers, the panel keeps showing its last frame meanwhile
+#define FB_LEND_SIZE (128 * 1024)
+void *fb_borrow(void);
+void fb_return(void);
+
 void anim_init(uint32_t seed);
 void anim_step(void);
 void anim_pet(void);
