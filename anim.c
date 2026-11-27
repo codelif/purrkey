@@ -5,6 +5,7 @@
 #include "crypto.h"
 #include "gfx.h"
 #include "link.h"
+#include "osu.h"
 #include "prompt.h"
 #include "theme.h"
 #include "totp.h"
@@ -186,7 +187,13 @@ static void react(void) {
     bl = approach(bl, target_bl, 10);
 
     bool playing = (h & H_MUSIC) && s->playing;
-    if (playing) {
+    float osu_period;
+    if (osu_beat(&osu_period)) {
+        beat_period = osu_period;
+        beat(asleep, tired);
+        synth_next = t + beat_period;
+    } else if (osu_active()) {
+    } else if (playing) {
         if ((hp & H_MUSIC) && s->beats != prev.beats) {
             if (s->beat_ms >= 250 && s->beat_ms <= 1500)
                 beat_period = s->beat_ms / 1000.f;
@@ -331,8 +338,10 @@ static void react(void) {
     P.pupil_w = pupil - flinch * 0.3f;
     P.sweat = sweat_t;
 
-    float g = idle_gaze, gy = 0;
-    if (ws_t > 0)
+    float g = idle_gaze, gy = 0, og, ogy;
+    if (osu_gaze(&og, &ogy))
+        g = clampf(og, -1, 1), gy = clampf(ogy, -1, 1);
+    else if (ws_t > 0)
         g = ws_dir;
     else if (cursor_t < T(CURSOR_HOLD))
         g = clampf(cur_gx, -1, 1), gy = clampf(cur_gy, -1, 1);

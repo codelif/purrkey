@@ -12,7 +12,7 @@ set(CMAKE_C_STANDARD 11)
 
 pico_sdk_init()
 
-add_executable(purrkey cat.c anim.c prompt.c draw.c theme.c render.c link.c tune.c bootsel.c lcd.c usb.c hid.c cbor.c ctap.c u2f.c mgmt.c crypto.c store.c ccid.c pgp.c totp.c totp_ui.c font.c)
+add_executable(purrkey cat.c anim.c prompt.c draw.c theme.c render.c link.c tune.c bootsel.c lcd.c usb.c hid.c cbor.c ctap.c u2f.c mgmt.c crypto.c store.c ccid.c pgp.c totp.c totp_ui.c font.c osu.c)
 target_include_directories(purrkey PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/monocypher)
 add_library(mono STATIC monocypher/monocypher.c monocypher/monocypher-ed25519.c)
 target_compile_options(mono PRIVATE -ffunction-sections -fdata-sections)

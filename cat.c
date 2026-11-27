@@ -6,6 +6,7 @@
 #include "lcd.h"
 #include "link.h"
 #include "mgmt.h"
+#include "osu.h"
 #include "pgp.h"
 #include "pico/multicore.h"
 #include "pico/rand.h"
@@ -70,8 +71,10 @@ int main(void) {
         }
         if (!lent && totp_ui_active())
             totp_ui_draw(fb[back]);
-        else if (!lent)
+        else if (!lent) {
             draw_cat(fb[back], anim_pose());
+            osu_draw(fb[back]);
+        }
         lcd_sync(SYNC_LINE);
         if (!lent)
             lcd_push(fb[back]);

@@ -21,6 +21,8 @@ static bool mon_known[16], have_box;
 static int cur_mon = -1;
 static uint64_t mon_retry, lost_at;
 static lsrc_t *recon;
+static bool osu_focus;
+static double osu_w, osu_h;
 
 static int hconnect(const char *sock) {
     int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -123,6 +125,21 @@ static void active(void) {
     set_ws(num_after(buf, "\"id\":"), mon);
 }
 
+static void active_window(void) {
+    char buf[8192];
+    if (request("j/activewindow", buf, sizeof buf) <= 0)
+        return;
+    osu_focus = strstr(buf, "\"class\": \"osu!\"") != NULL;
+    const char *sz = strstr(buf, "\"size\": [");
+    if (osu_focus && sz && sscanf(sz, "\"size\": [%lf, %lf", &osu_w, &osu_h) != 2)
+        osu_w = osu_h = 0;
+}
+
+bool hypr_osu(double *w, double *h) {
+    *w = osu_w, *h = osu_h;
+    return osu_focus;
+}
+
 static void event(char *l) {
     char *arg = strstr(l, ">>");
     if (!arg)
@@ -131,6 +148,8 @@ static void event(char *l) {
     arg += 2;
     if (!strcmp(l, "workspacev2") || !strcmp(l, "focusedmonv2"))
         active();
+    else if (!strcmp(l, "activewindowv2") || !strcmp(l, "fullscreen") || !strcmp(l, "changefloatingmode"))
+        active_window();
     else if (!strcmp(l, "monitoraddedv2") || !strcmp(l, "monitorremovedv2") || !strcmp(l, "configreloaded"))
         monitors();
 }
@@ -202,6 +221,7 @@ static int attach(void) {
     last_x = last_y = -1;
     monitors();
     active();
+    active_window();
     return 0;
 }
 

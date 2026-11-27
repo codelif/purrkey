@@ -56,4 +56,8 @@ int hypr_init(void);
 int sys_init(void);
 int idle_init(void);
 int osu_init(void);
+int tab_open(void);
+void tab_close(void);
+void osu_pen(float u, float v, bool near);
+bool hypr_osu(double *w, double *h);
 #endif

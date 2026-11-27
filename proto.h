@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PROTO_VERSION 7
+#define PROTO_VERSION 8
 
 #define THEME_NAMES "mocha", "latte", "ginger", "midnight", "frappe", "siamese"
 #define THEME_COUNT 6
@@ -34,6 +34,12 @@ enum {
     P_TO_BEGIN = 0x4c,
     P_TO_WRITE = 0x4d,
     P_TO_END = 0x4e,
+    P_OSU_MAP = 0x50,
+    P_OSU_OBJ = 0x51,
+    P_OSU_PATH = 0x52,
+    P_OSU_CLOCK = 0x53,
+    P_OSU_CUR = 0x54,
+    P_OSU_EVT = 0x55,
     P_LOG = 0x80,
     P_INFO = 0x81,
     P_TUNE_ITEM = 0x82,
@@ -190,6 +196,64 @@ typedef struct __attribute__((packed)) {
     uint16_t chunk;
     uint8_t ct[BK_CHUNK], mac[16];
 } cat_bk_data_t;
+
+// osu coordinates go over the wire as osu px * 8, playfield is 512x384
+#define OSU_FX 8
+#define OSU_OBJS 9
+#define OSU_PTS 50
+
+enum { OS_OFF, OS_MENU, OS_SELECT, OS_PLAY, OS_RESULT };
+enum { OK_CIRCLE = 1, OK_SLIDER, OK_SPINNER };
+enum { OF_PAUSED = 1, OF_KIAI = 2, OF_BREAK = 4, OF_STD = 8 };
+enum { OC_NEAR = 1, OC_FOCUS = 2 };
+enum { OE_300 = 1, OE_100, OE_50, OE_MISS, OE_BREAK, OE_FAIL, OE_PASS, OE_RETRY };
+
+typedef struct __attribute__((packed)) {
+    uint16_t gen;
+    uint8_t scene, pal_n;
+    uint8_t pal[8][3];
+    uint16_t radius, preempt, fadein, w300, w100, w50;
+} cat_osu_map_t;
+
+typedef struct __attribute__((packed)) {
+    uint16_t idx;
+    uint8_t kind, col, spans;
+    int32_t t, end;
+    int16_t x, y, ex, ey;
+    uint16_t npts;
+} cat_osu_obj_t;
+
+typedef struct __attribute__((packed)) {
+    uint16_t gen;
+    uint8_t n;
+    cat_osu_obj_t o[OSU_OBJS];
+} cat_osu_objs_t;
+
+typedef struct __attribute__((packed)) {
+    uint16_t gen, idx, off;
+    uint8_t n;
+    int16_t p[OSU_PTS][2];
+} cat_osu_path_t;
+
+typedef struct __attribute__((packed)) {
+    uint16_t gen;
+    uint8_t scene, flags;
+    int32_t ms, beat_t0;
+    float rate, beat_ms;
+    uint16_t combo;
+} cat_osu_clock_t;
+
+typedef struct __attribute__((packed)) {
+    int16_t x, y;
+    uint16_t u, v;
+    uint8_t flags;
+} cat_osu_cur_t;
+
+typedef struct __attribute__((packed)) {
+    uint16_t gen;
+    uint8_t type;
+    uint16_t idx, val;
+} cat_osu_evt_t;
 
 static inline size_t cobs_encode(const uint8_t *in, size_t n, uint8_t *out) {
     size_t o = 1, code_at = 0;

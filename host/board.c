@@ -122,6 +122,7 @@ void board_send(uint8_t type, const void *p, size_t n) {
 
 __attribute__((weak)) void notice_prompt(const cat_prompt_evt_t *e) {}
 __attribute__((weak)) void clip_code(const cat_to_value_t *v) {}
+__attribute__((weak)) void osu_resync(void) {}
 
 static lsrc_t *tsync;
 
@@ -207,6 +208,7 @@ void board_attach(int f) {
     else
         loop_timer_set(tsync, loop_now());
     st_dirty(true);
+    osu_resync();
 }
 
 static struct {
