@@ -286,8 +286,11 @@ bool lcd_sync(int line) {
         deadline = now + SYNC_FULL_US;
     }
 
+    // rdscl answers one read late, so burn one full read before arming or the stale line can match instantly
     scan_start(0xFFFF);
-    busy_wait_us_32(7);
+    uint64_t fl = time_us_64();
+    while (pio_sm_is_rx_fifo_empty(pio, SM_SCAN) && time_us_64() - fl < 50)
+        tight_loop_contents();
     scan_stop();
 
     scan_start(line);

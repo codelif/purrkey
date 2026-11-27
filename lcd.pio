@@ -42,6 +42,7 @@ bit:
     set pins, 0b0010
     set pindirs, 0b1111
     mov x, isr
+    push noblock
     jmp x!=y loop
     irq set 0
     jmp start
