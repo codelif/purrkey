@@ -38,6 +38,7 @@ install: purrkeyd
 	install -Dm755 purrkeyd $(HOME)/.local/bin/purrkeyd
 	ln -sf purrkeyd $(HOME)/.local/bin/purrkey
 	install -Dm755 purrkey-pick $(HOME)/.local/bin/purrkey-pick
+	install -Dm755 purrkey-totp-pick $(HOME)/.local/bin/purrkey-totp-pick
 	install -Dm644 units/purrkeyd.service $(HOME)/.config/systemd/user/purrkeyd.service
 
 install-keys: purrkey-keys units/purrkey-keys.socket

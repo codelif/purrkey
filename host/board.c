@@ -7,6 +7,7 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "purrkeyd.h"
@@ -85,8 +86,25 @@ void board_send(uint8_t type, const void *p, size_t n) {
         return;
     uint8_t enc[ENC_MAX];
     size_t m = frame(type, p, n, enc);
-    if (write(fd, enc, m) < 0 && errno != EAGAIN)
+    if (write(fd, enc, m) < 0 && errno != EAGAIN) {
+        say("board: write: %s", strerror(errno));
         board_detach();
+    }
+}
+
+__attribute__((weak)) void notice_prompt(const cat_prompt_evt_t *e) {}
+__attribute__((weak)) void clip_code(const cat_to_value_t *v) {}
+
+static lsrc_t *tsync;
+
+static void send_time(lsrc_t *s, void *u) {
+    if (fd < 0)
+        return;
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    cat_time_t t = {(int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000};
+    board_send(P_TIME, &t, sizeof t);
+    loop_timer_set(tsync, loop_now() + 600000000ull);
 }
 
 static void packet(const uint8_t *p, size_t n) {
@@ -99,6 +117,20 @@ static void packet(const uint8_t *p, size_t n) {
             say("board: protocol %u, expected %u", i.version, PROTO_VERSION);
         else if (verbose)
             say("board: protocol %u, %u tunables, up %u ms", i.version, i.ntunes, i.uptime_ms);
+    }
+    if (p[0] == P_TO_PUSH) {
+        cat_to_value_t v;
+        if (n == 1 + sizeof v) {
+            memcpy(&v, p + 1, sizeof v);
+            clip_code(&v);
+            memset(&v, 0, sizeof v);
+        }
+        return;
+    }
+    if (p[0] == P_PROMPT_EVT && n == 1 + sizeof(cat_prompt_evt_t)) {
+        cat_prompt_evt_t e;
+        memcpy(&e, p + 1, sizeof e);
+        notice_prompt(&e);
     }
     if (P_MG_REPLY(p[0])) {
         if (mg_owner >= 0)
@@ -114,6 +146,7 @@ static void on_read(lsrc_t *s, int f, int events, void *u) {
     if (n <= 0) {
         if (n < 0 && errno == EAGAIN)
             return;
+        say("board: read: %s", n ? strerror(errno) : "eof");
         board_detach();
         return;
     }
@@ -136,6 +169,10 @@ void board_attach(int f) {
     io = loop_io(fd, L_IN, on_read, NULL);
     say("board: connected");
     board_send(P_HELLO, NULL, 0);
+    if (!tsync)
+        tsync = loop_timer(loop_now(), send_time, NULL);
+    else
+        loop_timer_set(tsync, loop_now());
     st_dirty(true);
 }
 
@@ -338,7 +375,12 @@ int usage(void) {
           "       purrkey passkeys delete N  delete passkey N, confirmed on the board\n"
           "       purrkey passkeys pick      rofi picker\n"
           "       purrkey backup [-o PATH]   gpg encrypted backup, -o - for stdout\n"
-          "       purrkey restore FILE       restore a backup, needs a fresh plug-in\n",
+          "       purrkey restore FILE       restore a backup, needs a fresh plug-in\n"
+          "       purrkey totp [-t]          list totp accounts, -t for tab separated\n"
+          "       purrkey totp code N        print the code for account N, confirmed on the board\n"
+          "       purrkey totp delete N      delete account N, confirmed on the board\n"
+          "       purrkey totp import [FILE] add accounts from otpauth uris or qr codes, no FILE opens a wizard\n"
+          "       purrkey totp pick          rofi picker\n",
           stderr);
     return 2;
 }
@@ -350,7 +392,7 @@ int client_main(int argc, char **argv) {
     snprintf(a.sun_path, sizeof a.sun_path, "%s", run_path("purrkeyd.sock"));
     if (strcmp(cmd, "tune") && strcmp(cmd, "save") && strcmp(cmd, "reset") && strcmp(cmd, "state") && strcmp(cmd, "theme") &&
         strcmp(cmd, "log") && strcmp(cmd, "prompt") && strcmp(cmd, "passkeys") && strcmp(cmd, "backup") &&
-        strcmp(cmd, "restore"))
+        strcmp(cmd, "restore") && strcmp(cmd, "totp"))
         return usage();
     if (connect(cli_fd, (void *)&a, sizeof a) < 0) {
         fprintf(stderr, "purrkey: daemon not running (%s)\n", strerror(errno));
@@ -368,6 +410,8 @@ int client_main(int argc, char **argv) {
         return backup_cmd(argc, argv);
     if (!strcmp(cmd, "restore"))
         return restore_cmd(argc, argv);
+    if (!strcmp(cmd, "totp"))
+        return totp_cmd(argc, argv);
     if (!strcmp(cmd, "tune") && argc == 1) {
         int c = tunes(t);
         if (c < 0)

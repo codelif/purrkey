@@ -1,0 +1,30 @@
+#!/bin/sh
+pk=$(dirname "$(readlink -f "$0")")/purrkey
+[ -x "$pk" ] || pk=purrkey
+list=$("$pk" totp -t) || exit 1
+[ -n "$list" ] || { notify-send purrkey "no totp accounts on the board"; exit 0; }
+pick=$(printf '%s\n' "$list" | awk -F'\t' '{ n = $2 != "" && $3 != "" ? $2 ": " $3 : $2 $3; printf "%s\t%s\n", $1, n }' |
+    rofi -dmenu -i -p totp -display-columns 2 -display-column-separator '\t' -kb-custom-1 Alt+d -mesg 'enter copies, alt+d deletes')
+rc=$?
+[ -n "$pick" ] || exit 0
+idx=${pick%%	*}
+what=${pick#*	}
+case $rc in
+0)
+    err=$(mktemp)
+    if code=$("$pk" totp code "$idx" 2>"$err"); then
+        printf %s "$code" | wl-copy --paste-once --sensitive
+        notify-send purrkey "code for $what copied, pastes once"
+    else
+        notify-send purrkey "$(sed 's/^purrkey: //' "$err" | tail -1)"
+    fi
+    rm -f "$err"
+    ;;
+10)
+    if out=$("$pk" totp delete "$idx" 2>&1); then
+        notify-send purrkey "deleted $what"
+    else
+        notify-send purrkey "$(printf '%s\n' "$out" | sed 's/^purrkey: //' | tail -1)"
+    fi
+    ;;
+esac

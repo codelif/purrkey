@@ -33,6 +33,9 @@ ssize_t crecv(uint8_t *b, size_t n, int ms);
 int passkeys_cmd(int argc, char **argv);
 int backup_cmd(int argc, char **argv);
 int restore_cmd(int argc, char **argv);
+int totp_cmd(int argc, char **argv);
+void notice_prompt(const cat_prompt_evt_t *e);
+void clip_code(const cat_to_value_t *v);
 int usage(void);
 
 int keys_init(void);
