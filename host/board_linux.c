@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -30,9 +31,18 @@ static bool is_board(struct udev_device *tty) {
 static void board_open(const char *node) {
     if (board_attached() || !node)
         return;
+    static int last_err;
     int f = open(node, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
-    if (f < 0)
+    if (f < 0) {
+        if (errno != last_err)
+            say("board: open %s: %s", node, strerror(errno));
+        last_err = errno;
         return;
+    }
+    last_err = 0;
+    // other programs probing the port (steam, modemmanager) knocked the link over
+    if (ioctl(f, TIOCEXCL) < 0)
+        say("board: exclusive lock failed: %s", strerror(errno));
     struct termios t;
     if (tcgetattr(f, &t) == 0) {
         cfmakeraw(&t);
@@ -59,6 +69,12 @@ static void scan(void) {
     udev_enumerate_unref(e);
 }
 
+static void on_rescan(lsrc_t *s, void *u) {
+    if (!board_attached())
+        scan();
+    loop_timer_set(s, loop_now() + 2000000);
+}
+
 static void on_udev(lsrc_t *s, int fd, int events, void *u) {
     struct udev_device *d;
     while ((d = udev_monitor_receive_device(mon))) {
@@ -83,5 +99,6 @@ int board_init(void) {
     scan();
     if (!board_attached())
         say("board: not connected, waiting");
+    loop_timer(loop_now() + 2000000, on_rescan, NULL);
     return 0;
 }
