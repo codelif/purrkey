@@ -171,3 +171,14 @@ bool cr_eq(const void *a, const void *b, size_t n) {
 }
 
 void cr_wipe(void *p, size_t n) { mbedtls_platform_zeroize(p, n); }
+
+uint32_t cr_crc32(const void *d, size_t n) {
+    const uint8_t *p = d;
+    uint32_t k = ~0u;
+    while (n--) {
+        k ^= *p++;
+        for (int i = 0; i < 8; i++)
+            k = k >> 1 ^ (0xedb88320u & -(k & 1));
+    }
+    return ~k;
+}

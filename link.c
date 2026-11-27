@@ -9,6 +9,7 @@
 #include "pico/stdio_usb.h"
 #include "pico/stdlib.h"
 #include "prompt.h"
+#include "totp.h"
 #include "tune.h"
 
 cat_state_t link_state;
@@ -94,6 +95,13 @@ static void dispatch(const uint8_t *p, size_t n) {
             uint16_t id;
             memcpy(&id, d, n);
             prompt_cancel(id);
+        }
+        break;
+    case P_TIME:
+        if (n == sizeof(cat_time_t)) {
+            cat_time_t t;
+            memcpy(&t, d, n);
+            totp_time_set(t.unix_ms);
         }
         break;
     case P_TUNE_RESET:

@@ -18,3 +18,4 @@ bool cr_aes_cbc(bool enc, const uint8_t key[32], const uint8_t iv[16], const uin
 void cr_aes_ctr(const uint8_t key[32], uint32_t ctr, const uint8_t *in, size_t n, uint8_t *out);
 bool cr_eq(const void *a, const void *b, size_t n);
 void cr_wipe(void *p, size_t n);
+uint32_t cr_crc32(const void *d, size_t n);

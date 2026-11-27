@@ -15,6 +15,7 @@
 #include "mgmt.h"
 #include "pgp.h"
 #include "store.h"
+#include "totp.h"
 
 enum { C_MAKE = 1, C_GET = 2, C_INFO = 4, C_PIN = 6, C_RESET = 7, C_NEXT = 8, C_SELECT = 0x0b, C_BLOBS = 0x0c };
 enum {
@@ -1065,6 +1066,7 @@ void ctap_core1(void) {
     cr_init();
     bootsel_block();
     store_init();
+    totp_init();
     bootsel_unblock();
     pgp_init();
     new_ka();

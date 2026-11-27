@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PROTO_VERSION 6
+#define PROTO_VERSION 7
 
 #define THEME_NAMES "mocha", "latte", "ginger", "midnight", "frappe", "siamese"
 #define THEME_COUNT 6
@@ -16,6 +16,7 @@ enum {
     P_TUNE_SAVE = 0x21,
     P_TUNE_RESET = 0x22,
     P_TUNE_LIST = 0x23,
+    P_TIME = 0x24,
     P_PROMPT = 0x30,
     P_PROMPT_CANCEL = 0x31,
     P_PK_LIST = 0x40,
@@ -27,6 +28,12 @@ enum {
     P_RS_END = 0x46,
     P_BK_END = 0x47,
     P_MG_CANCEL = 0x48,
+    P_TO_LIST = 0x49,
+    P_TO_CODE = 0x4a,
+    P_TO_DELETE = 0x4b,
+    P_TO_BEGIN = 0x4c,
+    P_TO_WRITE = 0x4d,
+    P_TO_END = 0x4e,
     P_LOG = 0x80,
     P_INFO = 0x81,
     P_TUNE_ITEM = 0x82,
@@ -36,15 +43,21 @@ enum {
     P_MG_RESULT = 0x86,
     P_BK_KEY = 0x87,
     P_BK_DATA = 0x88,
+    P_TO_ITEM = 0x89,
+    P_TO_LAST = 0x8a,
+    P_TO_VALUE = 0x8b,
+    P_TO_DONE = 0x8c,
+    P_PROMPT_EVT = 0x90,
+    P_TO_PUSH = 0x91,
 };
 
 #define P_MG_FIRST P_PK_LIST
-#define P_MG_LAST P_MG_CANCEL
-#define P_MG_REPLY(t) ((t) >= P_PK_ITEM && (t) <= P_BK_DATA)
+#define P_MG_LAST P_TO_END
+#define P_MG_REPLY(t) ((t) >= P_PK_ITEM && (t) <= P_TO_DONE)
 #define BK_CHUNK 128
 #define BK_CHUNKS_PER_SEC 32
 
-enum { MG_OK, MG_DENIED, MG_BADARG, MG_NOSESSION, MG_MAC, MG_TOOLATE, MG_BUSY, MG_FLASH, MG_GONE };
+enum { MG_OK, MG_DENIED, MG_BADARG, MG_NOSESSION, MG_MAC, MG_TOOLATE, MG_BUSY, MG_FLASH, MG_GONE, MG_NOTIME };
 
 enum { PK_PASSKEY = 1, PK_GPG, PK_TOTP, PK_RESET, PK_EXPORT, PK_DELETE, PK_IMPORT };
 enum { PR_APPROVE = 1, PR_DECLINE, PR_TIMEOUT, PR_CANCEL, PR_BUSY };
@@ -128,6 +141,50 @@ typedef struct __attribute__((packed)) {
     uint8_t pub[64];
     uint64_t sectors;
 } cat_bk_key_t;
+
+#define TOTP_SLOTS 64
+#define TOTP_SECRET 48
+#define TOTP_ISSUER 28
+#define TOTP_NAME 44
+
+enum { TA_SHA1 = 1, TA_SHA256, TA_SHA512 };
+
+typedef struct __attribute__((packed)) {
+    uint8_t used, algo, digits, period, secret_len, issuer_len, name_len, pad;
+    uint8_t secret[TOTP_SECRET];
+    char issuer[TOTP_ISSUER];
+    char name[TOTP_NAME];
+} totp_rec_t;
+
+typedef struct __attribute__((packed)) {
+    int64_t unix_ms;
+} cat_time_t;
+
+typedef struct __attribute__((packed)) {
+    uint8_t idx, algo, digits, period;
+    uint32_t tag;
+    uint8_t issuer_len, name_len;
+    char text[TOTP_ISSUER + TOTP_NAME];
+} cat_to_item_t;
+
+typedef struct __attribute__((packed)) {
+    uint8_t idx;
+    uint32_t tag;
+} cat_to_ref_t;
+
+typedef struct __attribute__((packed)) {
+    uint32_t code;
+    uint8_t digits, left_s;
+} cat_to_value_t;
+
+typedef struct __attribute__((packed)) {
+    uint8_t added, skipped, full;
+} cat_to_done_t;
+
+typedef struct __attribute__((packed)) {
+    uint16_t id;
+    uint8_t kind, open;
+} cat_prompt_evt_t;
 
 typedef struct __attribute__((packed)) {
     uint16_t chunk;
