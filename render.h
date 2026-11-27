@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "font.h"
 #include "lcd.h"
 
 typedef struct {
@@ -27,3 +28,5 @@ void r_lids(uint16_t *f, const ell_t *e, int x0, int n, const float *u, const fl
 void r_tri_init(tri_t *t, float r);
 void r_triangle(uint16_t *f, const tri_t *t, const ell_t *occ, uint16_t c);
 void r_stroke(uint16_t *f, const poly_t *l, uint16_t c, float alpha);
+void r_rect(uint16_t *f, int x0, int y0, int x1, int y1, uint16_t c);
+int r_text(uint16_t *f, int x, int y, const char *s, int n, int k, int cx0, int cx1, uint16_t c);

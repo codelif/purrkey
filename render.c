@@ -284,3 +284,38 @@ void r_stroke(uint16_t *f, const poly_t *l, uint16_t c, float alpha) {
         }
     }
 }
+
+void r_rect(uint16_t *f, int x0, int y0, int x1, int y1, uint16_t c) {
+    x0 = x0 < 0 ? 0 : x0, y0 = y0 < 0 ? 0 : y0;
+    x1 = x1 > LCD_W ? LCD_W : x1, y1 = y1 > LCD_H ? LCD_H : y1;
+    for (int x = x0; x < x1; x++)
+        for (int y = y0; y < y1; y++)
+            *px(f, x, y) = c;
+}
+
+int r_text(uint16_t *f, int x, int y, const char *s, int n, int k, int cx0, int cx1, uint16_t c) {
+    for (int i = 0; i < n; i++, x += FONT_W * k) {
+        uint8_t ch = s[i];
+        int g = ch == 1 ? FONT_ELLIPSIS : ch >= 32 && ch < 127 ? ch - 32 : '?' - 32;
+        if (x >= cx1)
+            break;
+        if (x + FONT_W * k <= cx0)
+            continue;
+        for (int r = 0; r < FONT_H; r++) {
+            uint8_t bits = font_6x13[g][r];
+            for (int b = 0; bits && b < FONT_W; b++)
+                if (bits >> (FONT_W - 1 - b) & 1)
+                    for (int dx = 0; dx < k; dx++) {
+                        int xx = x + b * k + dx;
+                        if (xx < cx0 || xx >= cx1 || xx >= LCD_W)
+                            continue;
+                        for (int dy = 0; dy < k; dy++) {
+                            int yy = y + r * k + dy;
+                            if (yy >= 0 && yy < LCD_H)
+                                *px(f, xx, yy) = c;
+                        }
+                    }
+        }
+    }
+    return x;
+}
