@@ -11,6 +11,7 @@
 #include "pico/rand.h"
 #include "pico/stdlib.h"
 #include "prompt.h"
+#include "totp.h"
 #include "tune.h"
 
 #define SYNC_LINE 280
@@ -31,7 +32,10 @@ int main(void) {
 
     int back = 0;
     while (true) {
-        draw_cat(fb[back], anim_pose());
+        if (totp_ui_active())
+            totp_ui_draw(fb[back]);
+        else
+            draw_cat(fb[back], anim_pose());
         lcd_sync(SYNC_LINE);
         lcd_push(fb[back]);
         lcd_backlight(anim_backlight() + 0.5f);
@@ -42,6 +46,7 @@ int main(void) {
         ctap_ui();
         mgmt_ui();
         pgp_ui();
+        totp_ui_poll();
         lcd_flip((link_state.have & H_FLIP) && link_state.flip);
         anim_step();
     }

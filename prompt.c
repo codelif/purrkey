@@ -1,8 +1,10 @@
 #include "prompt.h"
 
 #include "cat.h"
-#include "proto.h"
+#include "link.h"
 #include "pico/time.h"
+#include "proto.h"
+#include "totp.h"
 
 #define HOLD_US 800000
 #define DOUBLE_US 300000
@@ -21,11 +23,16 @@ typedef struct {
 static entry_t q[QMAX];
 static int qn;
 static uint64_t shown_at, down_at, up_at;
-static bool was_down, armed = true, live;
+static bool was_down, armed = true, live, held;
 static int clicks;
 static prompt_view_t view;
 
 const prompt_view_t *prompt_view(void) { return &view; }
+
+static void announce(const entry_t *e, bool on) {
+    cat_prompt_evt_t v = {e->id, e->kind, on};
+    link_send(P_PROMPT_EVT, &v, sizeof v);
+}
 
 static void show(uint64_t now, bool down) {
     live = qn > 0;
@@ -34,7 +41,10 @@ static void show(uint64_t now, bool down) {
     shown_at = now;
     armed = !down;
     clicks = 0;
+    held = false;
+    totp_ui_close(false);
     anim_prompt(q[0].kind);
+    announce(&q[0], true);
 }
 
 static void finish(int i, uint8_t r, bool down) {
@@ -43,6 +53,7 @@ static void finish(int i, uint8_t r, bool down) {
         q[k] = q[k + 1];
     qn--;
     if (i == 0) {
+        announce(&e, false);
         anim_prompt_done(r);
         live = false;
         armed = !down;
@@ -122,15 +133,34 @@ void input_step(bool down) {
             armed = true;
         return;
     }
+    if (press) {
+        down_at = now;
+        totp_ui_touch();
+    }
+    if (down && !held && totp_ui_active() && now - down_at >= HOLD_US) {
+        held = true;
+        clicks = 0;
+        totp_ui_pick();
+    }
     if (release) {
+        if (held) {
+            held = false;
+            return;
+        }
         up_at = now;
         if (++clicks == 2) {
             clicks = 0;
-            anim_double();
+            if (totp_ui_active())
+                totp_ui_close(true);
+            else
+                totp_ui_open(-1);
         }
     }
     if (clicks == 1 && !down && now - up_at >= DOUBLE_US) {
         clicks = 0;
-        anim_pet();
+        if (totp_ui_active())
+            totp_ui_step();
+        else
+            anim_pet();
     }
 }
