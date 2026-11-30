@@ -1,13 +1,13 @@
 #include "purrkeyd.h"
 
 #include <fcntl.h>
-#include <getopt.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 cat_state_t st;
@@ -38,6 +38,42 @@ const char *run_path(const char *name) {
     size_t n = rt ? strlen(rt) : 0;
     snprintf(o, sizeof p[0], "%s%s%s", rt ? rt : "/tmp", n && rt[n - 1] == '/' ? "" : "/", name);
     return o;
+}
+
+const char *state_path(const char *name) {
+    static char p[512];
+    const char *h = getenv("HOME");
+#ifdef __APPLE__
+    snprintf(p, sizeof p, "%s/Library/Application Support/purrkey", h ? h : "");
+#else
+    const char *xs = getenv("XDG_STATE_HOME");
+    if (xs && *xs) {
+        snprintf(p, sizeof p, "%s/purrkey", xs);
+    } else {
+        snprintf(p, sizeof p, "%s/.local/state", h ? h : "");
+        mkdir(p, 0700);
+        strncat(p, "/purrkey", sizeof p - strlen(p) - 1);
+    }
+#endif
+    mkdir(p, 0700);
+    size_t n = strlen(p);
+    snprintf(p + n, sizeof p - n, "/%s", name);
+    return p;
+}
+
+void flip_set(bool on) {
+    st.flip = on;
+    FILE *f = fopen(state_path("flip"), "w");
+    if (!f || fputs(on ? "1\n" : "0\n", f) < 0 || fclose(f))
+        say("flip: can't save %s", state_path("flip"));
+    st_dirty(true);
+}
+
+static void flip_load(void) {
+    FILE *f = fopen(state_path("flip"), "r");
+    st.flip = f && fgetc(f) == '1';
+    if (f)
+        fclose(f);
 }
 
 static void send_state(void) {
@@ -74,18 +110,16 @@ int main(int argc, char **argv) {
         return argc > 1 ? client_main(argc - 1, argv + 1) : usage();
     if (argc > 1 && argv[1][0] != '-' && strcmp(argv[1], "run"))
         return client_main(argc - 1, argv + 1);
-    static const struct option longs[] = {{"flip", no_argument, NULL, 'f'}, {0}};
     optind = argc > 1 && !strcmp(argv[1], "run") ? 2 : 1;
-    for (int c; (c = getopt_long(argc, argv, "vf", longs, NULL)) != -1;) {
+    for (int c; (c = getopt(argc, argv, "v")) != -1;) {
         if (c == 'v')
             verbose = true;
-        else if (c == 'f')
-            st.flip = 1;
         else
             return usage();
     }
     if (optind < argc)
         return usage();
+    flip_load();
     st.have |= H_FLIP;
     if (!lock())
         return fprintf(stderr, "purrkeyd: already running\n"), 1;

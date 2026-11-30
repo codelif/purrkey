@@ -27,6 +27,7 @@ Run `purrkey` with no arguments for the full list. The everyday ones:
 ```sh
 purrkey theme [NAME]            # list or switch themes, `purrkey save` keeps it
 purrkey tune NAME VALUE         # live tunables
+purrkey flip [on|off]           # upside down screen, remembered across restarts
 purrkey passkeys | totp         # list, pick, delete; codes need a press on the board
 purrkey totp import             # otpauth uris or qr codes, no file opens a wizard
 purrkey backup -o FILE          # gpg encrypted

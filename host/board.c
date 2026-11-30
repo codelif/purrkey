@@ -13,6 +13,7 @@
 #include "purrkeyd.h"
 
 #define C_STATE 0xF0
+#define C_FLIP 0xF1
 #define MAXCLI 8
 
 // cobs frames end in a zero byte, same framing on the serial link and the control socket
@@ -260,6 +261,10 @@ static void on_cli(lsrc_t *s, int f, int events, void *u) {
             uint8_t r[1 + sizeof st] = {C_STATE};
             memcpy(r + 1, &st, sizeof st);
             cli_send(i, r, sizeof r);
+        } else if (p[0] == C_FLIP && m == 2) {
+            flip_set(p[1] > 1 ? !st.flip : p[1]);
+            uint8_t r[2] = {C_FLIP, st.flip};
+            cli_send(i, r, sizeof r);
         } else if (p[0] >= P_HELLO && p[0] < P_LOG) {
             if (p[0] >= P_MG_FIRST && p[0] <= P_MG_LAST)
                 mg_owner = i;
@@ -398,11 +403,12 @@ static int tunes(cat_tune_t *t) {
 static void print_tune(const cat_tune_t *t) { printf("%-14.20s %8g   [%g .. %g]\n", t->name, t->value, t->min, t->max); }
 
 int usage(void) {
-    fputs("usage: purrkeyd [-v] [-f]         run the daemon, -f/--flip shows the cat upside down\n"
+    fputs("usage: purrkeyd [-v]              run the daemon\n"
           "       purrkey tune               list tunables\n"
           "       purrkey tune NAME VALUE    set a tunable live\n"
           "       purrkey save | reset       save tunables to flash, or reset to defaults\n"
           "       purrkey theme [NAME]       list themes, or switch live (purrkey save keeps it)\n"
+          "       purrkey flip [on|off]      toggle or set the upside down screen, remembered\n"
           "       purrkey state              show what the daemon is sending\n"
           "       purrkey log                follow board logs\n"
           "       purrkey prompt KIND [SEC]  test prompt: passkey, gpg or totp, default 30 s\n"
@@ -425,7 +431,7 @@ int client_main(int argc, char **argv) {
     cli_fd = socket(AF_UNIX, SOCK_STREAM, 0);
     struct sockaddr_un a = {.sun_family = AF_UNIX};
     snprintf(a.sun_path, sizeof a.sun_path, "%s", run_path("purrkeyd.sock"));
-    if (strcmp(cmd, "tune") && strcmp(cmd, "save") && strcmp(cmd, "reset") && strcmp(cmd, "state") && strcmp(cmd, "theme") &&
+    if (strcmp(cmd, "tune") && strcmp(cmd, "save") && strcmp(cmd, "reset") && strcmp(cmd, "state") && strcmp(cmd, "theme") && strcmp(cmd, "flip") &&
         strcmp(cmd, "log") && strcmp(cmd, "prompt") && strcmp(cmd, "passkeys") && strcmp(cmd, "backup") &&
         strcmp(cmd, "restore") && strcmp(cmd, "totp"))
         return usage();
@@ -493,6 +499,17 @@ int client_main(int argc, char **argv) {
                 return 0;
             }
         return fprintf(stderr, "purrkey: no theme named %s\n", argv[1]), 1;
+    } else if (!strcmp(cmd, "flip") && argc <= 2) {
+        uint8_t v = 2;
+        if (argc == 2 && strcmp(argv[1], "on") && strcmp(argv[1], "off"))
+            return usage();
+        if (argc == 2)
+            v = !strcmp(argv[1], "on");
+        csend(C_FLIP, &v, 1);
+        while ((n = crecv(b, sizeof b, 1000)) > 0)
+            if (b[0] == C_FLIP && n == 2)
+                return printf("flip %s\n", b[1] ? "on" : "off"), 0;
+        return fprintf(stderr, "purrkey: no answer from daemon\n"), 1;
     } else if (!strcmp(cmd, "save")) {
         csend(P_TUNE_SAVE, NULL, 0);
         while ((n = crecv(b, sizeof b, 2000)) > 0)

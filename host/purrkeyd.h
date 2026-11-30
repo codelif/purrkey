@@ -18,6 +18,8 @@ extern bool verbose;
 void st_dirty(bool now);
 void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 const char *run_path(const char *name);
+const char *state_path(const char *name);
+void flip_set(bool on);
 
 // shared link in board.c, the os side finds the port and hands over the fd
 void board_attach(int fd);
