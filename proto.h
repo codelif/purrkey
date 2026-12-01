@@ -5,8 +5,13 @@
 
 #define PROTO_VERSION 8
 
-#define THEME_NAMES "mocha", "latte", "ginger", "midnight", "frappe", "siamese"
-#define THEME_COUNT 6
+#define THEME_NAMES \
+    "mocha", "latte", "ginger", "midnight", "frappe", "siamese", "classic-dark", "classic-light", \
+    "gruvbox-dark", "gruvbox-light", "rosepine-dark", "rosepine-light", "tokyonight-dark", \
+    "tokyonight-light", "kanagawa-dark", "kanagawa-light", "solarized-dark", "solarized-light", \
+    "nord-dark", "nord-light", "dracula", "everforest-dark", "everforest-light", "onedark", \
+    "github-dark", "github-light"
+#define THEME_COUNT 26
 #define PROTO_MAX 224
 
 enum {
